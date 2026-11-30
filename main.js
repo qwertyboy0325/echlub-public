@@ -303,6 +303,16 @@ async function startSound() {
   $("sound").textContent = "Stop sound"; $("sound").setAttribute("aria-pressed", "true");
 }
 
+// The visitor's language choice, kept in localStorage (a per-visitor
+// convenience: where the storage is missing or refuses, the page asks again).
+const LANG_KEY = "echlub-lang";
+function storedLang() {
+  try { const v = localStorage.getItem(LANG_KEY); return v === "en" || v === "zh" ? v : null; } catch (_) { return null; }
+}
+function rememberLang(v) {
+  try { localStorage.setItem(LANG_KEY, v); } catch (_) { /* no storage: asked again next time */ }
+}
+
 async function main() {
   await init({ module_or_path: "echlub_web_demo_bg.wasm" });
   const index = await (await fetch("songs/index.json")).json();
@@ -327,6 +337,25 @@ async function main() {
   const files = await Promise.all(names.map((n) => bytes(`${SONG}/${n}`)));
   const font = await bytes(params.get("font") || "fonts/NotoSansTC.ttf", true);
   setReport("font", font.length);
+  // The interface language: `?lang=en|zh`, else the visitor's earlier choice,
+  // else English. The first-run dialog below shows it and lets the visitor
+  // change it (the app follows at once). A `?lang=` override is for this visit
+  // only; the choice is kept when the visitor makes it with the radio buttons,
+  // not when the dialog closes, so a link's `?lang=zh` does not replace a saved choice.
+  let lang = ["en", "zh"].includes(params.get("lang")) ? params.get("lang") : storedLang() || "en";
+  // The dialog's (and the rotate hint's) own words follow the choice (English in the HTML, Chinese in `data-zh`).
+  const gateText = [...document.querySelectorAll("#gate [data-zh], #rotate [data-zh]")];
+  for (const el of gateText) el.dataset.en = el.textContent;
+  const applyLang = () => {
+    WebHandle.set_language(lang);
+    document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
+    for (const el of gateText) el.textContent = lang === "zh" ? el.dataset.zh : el.dataset.en;
+  };
+  applyLang();
+  document.querySelector(`input[name="lang"][value="${lang}"]`).checked = true;
+  for (const r of document.querySelectorAll('input[name="lang"]')) {
+    r.addEventListener("change", () => { lang = r.value; applyLang(); rememberLang(lang); });
+  }
   const handle = new WebHandle();
   pump.handle = handle; pump.block = handle.block();
   window.echlubDemo = { handle, pump, report, storage };

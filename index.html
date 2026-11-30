@@ -84,6 +84,8 @@
   #gate .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px 26px; display: flex;
     flex-direction: column; gap: 10px; align-items: center; text-align: center; max-width: min(360px, calc(100% - 32px)); }
   #gate strong { font-size: 17px; }
+  #lang { display: flex; gap: 16px; font-size: 15px; }
+  #lang label { cursor: pointer; }
   #gate .muted { color: var(--muted); }
   #gate button { font: inherit; font-size: 15px; border-radius: 8px; cursor: pointer; padding: 8px 18px; border: 1px solid var(--line); }
   #gate-on { background: var(--accent); color: var(--accent-ink); min-width: 200px; }
@@ -93,7 +95,7 @@
 <body data-state="loading">
 <canvas id="app"></canvas>
 <div id="loading"><strong id="load-title">EchLub DAW</strong><span id="load-status">Loading…</span></div>
-<div id="rotate" role="note" hidden><span>Landscape gives more room · 橫放畫面空間更大</span><button id="rotate-x" type="button" aria-label="Dismiss · 關閉">✕</button></div>
+<div id="rotate" role="note" hidden><span data-zh="橫放畫面空間更大">Landscape gives more room</span><button id="rotate-x" type="button" aria-label="Dismiss">✕</button></div>
 <div id="shell" role="status">
   <button id="sound" type="button" aria-pressed="false">Start sound</button>
   <span id="audio" class="muted">Sound off: the engine runs on the page's clock, silently.</span>
@@ -103,10 +105,14 @@
 </div>
 <div id="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title" hidden>
   <div class="card">
-    <strong id="gate-title">Turn on sound?</strong>
-    <span class="muted">開啟聲音？瀏覽器要你點一下，網頁才能發出聲音。</span>
-    <button id="gate-on" type="button">Start sound · 開啟聲音</button>
-    <button id="gate-off" type="button">Stay silent · 先不要</button>
+    <div id="lang" role="radiogroup" aria-label="Language / 語言">
+      <label><input type="radio" name="lang" value="en" checked> English</label>
+      <label><input type="radio" name="lang" value="zh"> 繁體中文</label>
+    </div>
+    <strong id="gate-title" data-zh="開啟聲音？">Turn on sound?</strong>
+    <span class="muted" data-zh="瀏覽器要你點一下，網頁才能發出聲音。">A browser plays sound only after you click on the page.</span>
+    <button id="gate-on" type="button" data-zh="開啟聲音">Start sound</button>
+    <button id="gate-off" type="button" data-zh="先不要">Stay silent</button>
   </div>
 </div>
 <div id="toast" role="alert"></div>
