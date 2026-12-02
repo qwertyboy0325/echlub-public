@@ -1,0 +1,14 @@
+{
+  "title": "Cartridge Sky — challenge",
+  "description": "Sixteen bars of Cartridge Sky (chip lead, a riser, then the drop), cut from the full piece to be changed: new notes, other sounds, other effects, built-in sounds only.",
+  "recipe": "recipe.json",
+  "midi": "cartridge-sky-challenge.mid",
+  "credits": "CREDITS.txt",
+  "reference": {
+    "hash": "458c16dc",
+    "frames": 480000,
+    "nonzero": 959728,
+    "rate": 48000,
+    "machine": "arm64 Darwin"
+  }
+}

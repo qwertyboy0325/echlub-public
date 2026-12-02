@@ -1,0 +1,10 @@
+Cartridge Sky, challenge cut (卡帶天空・挑戰版)
+
+Bars 13-28 of Cartridge Sky (the end of the chip section, the riser and the first drop), made from the
+full piece by make_challenge.py and meant to be changed: write other notes, pick other sounds, add other effects.
+
+Cartridge Sky is an original piece written for the EchLub DAW demo (melody, harmony and drum
+patterns composed fresh). All sounds are EchLub's built-in Synth, Drum Synth and built-in effects.
+No third-party samples, no plugins, no audio clips.
+
+This is not the Unity cover: nothing of TheFatRat's "Unity" or of the "Unity" remake is in it.

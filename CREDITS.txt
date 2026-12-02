@@ -24,4 +24,6 @@ Songs (each has its own credits file under songs/<name>/)
     https://youtu.be/n8X9_MgEdCg). Remake MIDI and project by Henrik Henkel.
     No samples or audio from the original. See songs/unity/CREDITS.txt.
   Cartridge Sky: an original piece made for this demo. See songs/cartridge-sky/CREDITS.txt.
+  Cartridge Sky, challenge: sixteen bars cut from Cartridge Sky, to be changed. See
+    songs/cartridge-sky-challenge/CREDITS.txt.
   Built-in trio: a short demo song made for this demo.

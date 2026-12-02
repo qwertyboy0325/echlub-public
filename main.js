@@ -5,6 +5,7 @@
 // Before sound is started the loop runs the engine on the page's clock and
 // drops what it renders, so the transport still moves.
 import init, { WebHandle } from "./echlub_web_demo.js";
+import { createClip } from "./clip.js";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -20,6 +21,10 @@ const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)"
 const AHEAD = Math.round(Number(params.get("ahead") || (TOUCH ? 1 : 0.25)) * RATE);
 // Frames of playing blocks the player hashes (the check against the native reference).
 const HASH_FRAMES = Math.round(Number(params.get("hash_s") || 10) * RATE);
+
+// The interface language, `en` or `zh` (set where the page's choice is made, in main()): `T(english, chinese)` picks the text.
+const i18n = { lang: "en" };
+const T = (en, zh) => (i18n.lang === "zh" ? zh : en);
 
 const report = {};
 const setReport = (k, v) => { report[k] = v; $("report").textContent = JSON.stringify(report); };
@@ -71,6 +76,7 @@ function tick() {
   const t = performance.now();
   const samples = p.handle.pump(blocks);
   const flags = p.handle.pump_flags();
+  if (p.clip) p.clip.onBlocks(flags, p.sent, p.block);
   const ms = performance.now() - t;
   p.renderMs += ms; p.maxTickMs = Math.max(p.maxTickMs, ms);
   let pk = p.peak;
@@ -169,6 +175,20 @@ async function drainStore() {
 const MIME = { flac: "audio/flac", wav: "audio/wav", json: "application/json", mid: "audio/midi" };
 const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const saved = { count: 0, last: "", bytes: 0 };
+// Hand a Blob to the browser as a download and say so in a toast (with a link to save it again);
+// `note` is added to the toast's words.
+function saveBlob(blob, name, note = "") {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.hidden = true;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+  saved.count++; saved.last = name; saved.bytes = blob.size;
+  setReport("downloads", { ...saved });
+  toast(`Saved ${name} (${sizeText(blob.size)}) to your downloads.${note}`, { url, name });
+}
 function saveDownloads() {
   for (let n = 0; n < 8; n++) {
     const name = pump.handle.download_name();
@@ -176,16 +196,7 @@ function saveDownloads() {
     const view = pump.handle.download_bytes();
     const blob = new Blob([view], { type: MIME[name.split(".").pop().toLowerCase()] || "application/octet-stream" });
     pump.handle.download_done();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = name; a.hidden = true;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 120000);
-    saved.count++; saved.last = name; saved.bytes = blob.size;
-    setReport("downloads", { ...saved });
-    toast(`Saved ${name} (${sizeText(blob.size)}) to your downloads.`, { url, name });
+    saveBlob(blob, name);
   }
 }
 
@@ -293,9 +304,12 @@ async function startSound() {
     await resumed;
     p.node = new AudioWorkletNode(p.ctx, "echlub-player", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { hashFrames: HASH_FRAMES } });
     p.node.port.onmessage = (e) => { Object.assign(p.player, e.data); p.consumed = e.data.consumed; };
+    // The player feeds one gain node, which plays through the speakers; the video clip taps the same node.
+    p.out = p.ctx.createGain();
+    p.out.connect(p.ctx.destination);
   }
   p.node.port.postMessage({ reset: true });
-  p.node.connect(p.ctx.destination);
+  p.node.connect(p.out);
   await p.ctx.resume();
   if (p.ctx.state !== "running") toast("The browser kept the sound off. Tap Start sound again; on an iPhone, also check the silent switch.");
   // The queue starts empty: what the clock mode rendered was never heard.
@@ -324,6 +338,7 @@ async function main() {
   const m = JSON.parse(manifest);
   pump.reference = m.reference || null;
   $("load-title").textContent = m.title || "EchLub DAW";
+  pump.title = m.title || "";
   $("song").textContent = m.title ? `Song: ${m.title}` : "";
   if (m.credits) { $("credits").href = `${SONG}/${m.credits}`; $("credits").hidden = false; }
   for (const n of index.songs) {
@@ -344,10 +359,11 @@ async function main() {
   // not when the dialog closes, so a link's `?lang=zh` does not replace a saved choice.
   let lang = ["en", "zh"].includes(params.get("lang")) ? params.get("lang") : storedLang() || "en";
   // The dialog's (and the rotate hint's) own words follow the choice (English in the HTML, Chinese in `data-zh`).
-  const gateText = [...document.querySelectorAll("#gate [data-zh], #rotate [data-zh]")];
+  const gateText = [...document.querySelectorAll("#gate [data-zh], #rotate [data-zh], #shell [data-zh], #clipbox [data-zh], #clipbar [data-zh]")];
   for (const el of gateText) el.dataset.en = el.textContent;
   const applyLang = () => {
     WebHandle.set_language(lang);
+    i18n.lang = lang;
     document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
     for (const el of gateText) el.textContent = lang === "zh" ? el.dataset.zh : el.dataset.en;
   };
@@ -358,7 +374,9 @@ async function main() {
   }
   const handle = new WebHandle();
   pump.handle = handle; pump.block = handle.block();
-  window.echlubDemo = { handle, pump, report, storage };
+  // The video clip (a button in the bar and a dialog; File → ... is the app's own and is not touched): it reads the pump and turns the sound on.
+  pump.clip = createClip({ $, pump, rate: RATE, T, toast, startSound, saveBlob, report: setReport, params });
+  window.echlubDemo = { handle, pump, report, storage, clip: pump.clip };
   // The earlier visits' copies of unsaved work, offered by the app's recovery question.
   const copies = await storage.open();
   await handle.start($("app"), manifest, files, font, storage.ok ? storage.key : "", copies.map((c) => c[0]), copies.map((c) => c[1]));
