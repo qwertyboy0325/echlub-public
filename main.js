@@ -206,6 +206,10 @@ function saveDownloads() {
 // chooser opens only for a recent click or tap on the page; if that has
 // gone by (the app answered slowly) a button in the shell asks for a fresh one.
 const picking = { id: 0, last: null };
+const UA = typeof navigator === "object" ? navigator.userAgent || "" : "";
+const STRICT_PICKER = /iP(hone|ad|od)/.test(UA)
+  || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1)
+  || (/Safari\//.test(UA) && !/Chrome|Chromium|Edg\/|OPR\//.test(UA));
 function checkPick() {
   const raw = pump.handle && pump.handle.pick_request();
   if (!raw) return;
@@ -232,7 +236,10 @@ function checkPick() {
   });
   input.addEventListener("cancel", () => { close(); pump.handle.pick_cancel(req.id); });
   document.body.appendChild(input);
-  const fresh = !navigator.userActivation || navigator.userActivation.isActive;
+  // WebKit (Safari, and every browser on iPhone/iPad) opens a chooser only
+  // from inside the click handler itself; this runs later, from the pump, so
+  // there it would be dropped without a word: always ask with the bar.
+  const fresh = !STRICT_PICKER && (!navigator.userActivation || navigator.userActivation.isActive);
   if (fresh) { input.click(); return; }
   $("pick-label").textContent = `Choose a file: ${req.label}`;
   bar.hidden = false;
