@@ -1,6 +1,8 @@
 //! Audio files for the EchLub DAW: the WAV codec
 //! ([`wav`]: 16/24/32-bit PCM and 32-bit float in, 16-bit PCM or 32-bit
-//! float out), an AIFF / AIFF-C reader ([`aiff`]: uncompressed PCM and
+//! float out; also block by block, [`wav::WavWriter`]), the FLAC encoder
+//! ([`flac`], whole-buffer and block by block, [`flac::FlacWriter`]), an
+//! AIFF / AIFF-C reader ([`aiff`]: uncompressed PCM and
 //! float), a CAF reader ([`caf`]: uncompressed `lpcm` only) and the crash-safe streaming writer for recordings with its
 //! repair step ([`wavfile`]).
 //!
@@ -15,3 +17,7 @@ pub mod flac;
 pub mod md5;
 pub mod wav;
 pub mod wavfile;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

@@ -19,3 +19,7 @@ pub mod alloc;
 pub mod bits;
 pub mod blocks;
 pub mod click;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

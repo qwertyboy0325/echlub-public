@@ -472,6 +472,13 @@ thread. `pool::Pool` (native only) runs them on pre-spawned worker threads
 while the audio thread works on them too. Track output is mixed afterwards in
 track order, so any executor gives the same samples.
 
+Offline renders on a thread of their own (export, stems, freeze:
+`export_job::render_with_progress_at`) use a `Pool` too: half the cores, at
+most 8 (`ECHLUB_OFFLINE_WORKERS` overrides; 0 is serial). Plugin nodes wait
+for their helper process, so with the serial executor the helpers of a
+project took turns; side by side, a 50-plugin project's render went from
+227 s to 84 s with the same output bytes (2026-11-30, 16-core Mac).
+
 What the pool guarantees: no allocation on the audio thread or the workers
 (counted, with workers watched for their whole life); the audio thread does
 not wait for a sleeping worker to wake; the only wait on the audio thread is

@@ -6,6 +6,8 @@ members = [
     "crates/echlub-audiofile",
     "crates/echlub-node",
     "crates/echlub-dsp",
+    "crates/echlub-paged-audio",
+    "crates/echlub-tempo-map",
 ]
 
 [workspace.package]
@@ -19,3 +21,5 @@ echlub-rt-thread = { path = "crates/echlub-rt-thread" }
 echlub-audiofile = { path = "crates/echlub-audiofile" }
 echlub-node = { path = "crates/echlub-node" }
 echlub-dsp = { path = "crates/echlub-dsp" }
+echlub-paged-audio = { path = "crates/echlub-paged-audio" }
+echlub-tempo-map = { path = "crates/echlub-tempo-map" }

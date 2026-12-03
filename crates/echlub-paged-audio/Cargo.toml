@@ -1,0 +1,8 @@
+[package]
+name = "echlub-paged-audio"
+description = "Audio held in pages for a real-time reader: a lock-free page table, a retire list freed by a render epoch, a page planner and the byte sources a loader reads from"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+
+[dependencies]

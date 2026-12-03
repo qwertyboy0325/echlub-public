@@ -5,7 +5,7 @@
 //!
 //!   cargo test --release -p echlub-dsp --test rt_alloc
 
-use echlub_dsp::{db_to_gain, pan_gains, peak, Smoothed};
+use echlub_dsp::{db_to_gain, pan_gains, peak, PanLaw, Smoothed};
 use echlub_rt_testkit::alloc::{self, CountingAlloc};
 
 #[global_allocator]
@@ -31,6 +31,13 @@ fn the_building_blocks_never_allocate() {
         }
         g.snap();
         std::hint::black_box(peak(&x));
+        // Every pan law, per sample as an automated pan calls it.
+        for law in PanLaw::ALL {
+            for (i, v) in x.iter_mut().enumerate() {
+                let (a, b) = law.gains(i as f32 / 512.0 - 1.0);
+                *v += (a - b) * 1e-9;
+            }
+        }
     });
     assert_eq!(alloc::count(), 0);
 }

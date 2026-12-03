@@ -660,3 +660,101 @@ fn the_stepped_encoder_is_encode_run_in_pieces() {
     let empty = Stepper::new(&[][..], 2, 16, 48_000).unwrap();
     assert!(empty.finish().bytes == encode(&[], 2, 16, 48_000).unwrap().bytes);
 }
+
+/// Splits `0..len` into blocks of pseudo-random sizes (empty ones, single
+/// samples that cut a frame in half, blocks longer than a FLAC frame).
+fn splits(len: usize, seed: u32) -> Vec<std::ops::Range<usize>> {
+    let mut r = seed | 1;
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < len {
+        r ^= r << 13;
+        r ^= r >> 17;
+        r ^= r << 5;
+        let n = match r % 7 {
+            0 => 0,
+            1 => 1,
+            2 => (r as usize >> 8) % 20_000,
+            _ => (r as usize >> 8) % 1_200,
+        };
+        let end = (at + n).min(len);
+        out.push(at..end);
+        at = end;
+    }
+    out
+}
+
+/// One file through the streaming writer: the placeholder, the frames as
+/// they complete, then the header written over the placeholder.
+fn streamed(ch: u16, bits: u8, rate: u32, blocks: &[&[i32]]) -> Result<Encoded, FlacError> {
+    let mut w = FlacWriter::new(ch, bits, rate)?;
+    let mut out = FlacWriter::placeholder().to_vec();
+    for b in blocks {
+        w.push(b, &mut out)?;
+    }
+    let (head, md5) = w.finish(&mut out)?;
+    out[..HEADER_LEN].copy_from_slice(&head);
+    Ok(Encoded { bytes: out, md5 })
+}
+
+/// The streaming writer gives `encode`'s bytes and MD5 for every generated
+/// signal (lengths around the frame size, wasted bits, extremes, both
+/// depths, mono and stereo), however the samples are split: whole, one
+/// sample at a time, in blocks that cut frames and blocks that span
+/// several.
+#[test]
+fn the_streaming_writer_is_byte_identical_to_encode() {
+    for bits in [16u8, 24] {
+        for (name, ch, x) in signals(bits) {
+            let whole = encode(&x, ch, bits, 48_000).unwrap();
+            let mut ways: Vec<(String, Vec<std::ops::Range<usize>>)> = vec![("whole".into(), std::iter::once(0..x.len()).collect()), ("seed 5".into(), splits(x.len(), 5)), ("seed 77".into(), splits(x.len(), 77))];
+            if x.len() <= 9_000 {
+                ways.push(("one sample at a time".into(), (0..x.len()).map(|i| i..i + 1).collect()));
+            }
+            for (how, ranges) in ways {
+                let blocks: Vec<&[i32]> = ranges.iter().map(|r| &x[r.clone()]).collect();
+                let got = streamed(ch, bits, 48_000, &blocks).unwrap();
+                assert!(got.bytes == whole.bytes && got.md5 == whole.md5, "{name} at {bits} bits, {how}: the bytes differ");
+            }
+        }
+    }
+    // Empty.
+    let empty = streamed(2, 16, 44_100, &[]).unwrap();
+    assert!(empty.bytes == encode(&[], 2, 16, 44_100).unwrap().bytes);
+}
+
+/// From floats: `encode_f32`'s bytes and clip count (clamping, NaN, -0.0,
+/// infinities), at both depths, in pieces; and the refusals `encode`
+/// makes.
+#[test]
+fn the_streaming_writer_from_floats_is_encode_f32() {
+    let mut x: Vec<f32> = (0..2 * 9_001).map(|i| (0.6 * ((i / 2) as f64 * 0.0131).sin() + 0.3 * ((i / 2) as f64 * 0.171).sin()) as f32 * if i % 2 == 0 { 1.0 } else { -0.7 }).collect();
+    for (i, v) in [1.7f32, -2.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.0, 1.0, -1.0, 1e-38].into_iter().enumerate() {
+        x[100 + 7 * i] = v;
+    }
+    for bits in [16u8, 24] {
+        let (whole, clipped) = encode_f32(&x, 2, bits, 48_000).unwrap();
+        assert_eq!(clipped, 5);
+        for seed in [3u32, 40, 1234] {
+            let mut w = FlacWriter::new(2, bits, 48_000).unwrap();
+            let mut out = FlacWriter::placeholder().to_vec();
+            for r in splits(x.len(), seed) {
+                w.push_f32(&x[r], &mut out);
+            }
+            assert_eq!(w.clipped(), clipped);
+            let (head, md5) = w.finish(&mut out).unwrap();
+            out[..HEADER_LEN].copy_from_slice(&head);
+            assert!(out == whole.bytes && md5 == whole.md5, "{bits} bits, seed {seed}");
+        }
+    }
+    // Refused as `encode` refuses: channels, depth, rate; a sample out of
+    // range; a stream that ends inside a frame.
+    assert_eq!(FlacWriter::new(3, 16, 48_000).err(), Some(FlacError::Channels(3)));
+    assert_eq!(FlacWriter::new(2, 20, 48_000).err(), Some(FlacError::BitDepth(20)));
+    assert_eq!(FlacWriter::new(2, 16, 0).err(), Some(FlacError::SampleRate(0)));
+    let mut w = FlacWriter::new(2, 16, 48_000).unwrap();
+    let mut out = Vec::new();
+    assert_eq!(w.push(&[0, 40_000], &mut out), Err(FlacError::OutOfRange));
+    w.push(&[1, 2, 3], &mut out).unwrap();
+    assert_eq!(w.finish(&mut out).err(), Some(FlacError::Ragged));
+}

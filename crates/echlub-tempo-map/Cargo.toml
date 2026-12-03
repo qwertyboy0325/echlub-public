@@ -1,0 +1,9 @@
+[package]
+name = "echlub-tempo-map"
+description = "A tempo and metre map that converts musical time (ticks) and audio time (frames) both ways, with launch quantization"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+echlub-node = { workspace = true }

@@ -1,5 +1,20 @@
 # echlub-rt-thread
 
+```rust
+// Ask for real-time scheduling for this thread. On macOS this sets the time-constraint
+// policy; everywhere else the same calls exist and report "not available", so code that
+// uses them builds and runs on every platform.
+let period_ns = 1_000_000_000 * 128 / 48_000; // one 128-frame block at 48 kHz
+let granted = echlub_rt_thread::make_realtime(period_ns);
+if cfg!(target_os = "macos") {
+    // (it can still be refused, for example in a sandbox: the thread then runs as before)
+    let _ = granted;
+} else {
+    assert!(!granted);
+    assert_eq!(echlub_rt_thread::time_constraint(), None);
+}
+```
+
 Real-time threads on macOS: the time-constraint policy, joining the device's IO workgroup, work intervals of one's own, and the performance-core count. Stubs that do nothing elsewhere, so callers build everywhere.
 
 Part of the EchLub DAW's module split; the layering of the crates is described in

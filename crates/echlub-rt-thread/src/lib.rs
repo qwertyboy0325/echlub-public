@@ -34,3 +34,7 @@ pub use imp::{make_realtime, set_time_constraint, sysctl_u32, time_constraint, J
 pub fn perf_cores() -> Option<usize> {
     sysctl_u32("hw.perflevel0.physicalcpu").map(|n| n as usize)
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

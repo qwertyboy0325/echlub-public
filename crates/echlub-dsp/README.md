@@ -1,5 +1,20 @@
 # echlub-dsp
 
+```rust
+use echlub_dsp::{db_to_gain, math, PanLaw};
+
+// A pan law is a choice. The default is constant power: -3.01 dB per side in the centre.
+let (left, right) = PanLaw::ConstantPower3.gains(0.0);
+assert!((left - 0.7071).abs() < 1e-4 && left == right);
+// The same law with 0 dB in the centre (what FL Studio does, see docs/guides/pan-laws.md).
+assert!((PanLaw::ConstantPower0.gains(0.0).0 - 1.0).abs() < 1e-6);
+
+assert!((db_to_gain(-6.0) - 0.501).abs() < 1e-3);
+
+// Math with the same bits on every platform (a pure-Rust libm, not the platform's).
+assert_eq!(math::sin(1.0f64).to_bits(), 0x3feaed548f090cee);
+```
+
 Signal-processing building blocks: decibels, constant-power pan, a glide that settles exactly, peak, cubic resampling, and `math`: the transcendental functions (sin, cos, tan, atan, atan2, exp, exp2, ln, log2, log10, powf, tanh, pow10, powi) every DAW crate uses, portable: the same bits on every platform.
 
 Part of the EchLub DAW's module split; the layering of the crates is described in

@@ -26,12 +26,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "echlub-paged-audio"
+version = "0.1.0"
+
+[[package]]
 name = "echlub-rt-testkit"
 version = "0.1.0"
 
 [[package]]
 name = "echlub-rt-thread"
 version = "0.1.0"
+
+[[package]]
+name = "echlub-tempo-map"
+version = "0.1.0"
+dependencies = [
+ "echlub-node",
+]
 
 [[package]]
 name = "libm"

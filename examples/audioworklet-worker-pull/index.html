@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AudioWorklet fed by a Worker</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; padding: 0 1rem; }
+  button { font: inherit; padding: .4rem .9rem; margin: 0 .4rem .5rem 0; }
+  table { border-collapse: collapse; margin-top: 1rem; }
+  td { padding: .15rem 1rem .15rem 0; }
+  td:first-child { color: #666; }
+  #log { color: #666; min-height: 1.5em; }
+</style>
+</head>
+<body>
+<h1>AudioWorklet fed by a Worker</h1>
+<p>The sound is made in a Worker and played by an AudioWorklet. No SharedArrayBuffer is involved.</p>
+<p>
+  <button id="start">Start</button>
+  <button id="busy" disabled>Block this page for 1 s</button>
+  <button id="kill" disabled>Stop the Worker</button>
+</p>
+<table>
+  <tr><td>Who makes the sound</td><td id="mode">-</td></tr>
+  <tr><td>Queued (ms)</td><td id="queued">-</td></tr>
+  <tr><td>Played (s)</td><td id="played">-</td></tr>
+  <tr><td>Underruns</td><td id="underruns">-</td></tr>
+</table>
+<p id="log"></p>
+<script src="generator.js"></script>
+<script src="feeder.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

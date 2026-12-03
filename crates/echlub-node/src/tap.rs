@@ -391,6 +391,14 @@ impl TapWriter<'_> {
         a.mw.store(mw + 1, Ordering::Release);
     }
 
+    /// The next audio record follows blocks that were lost before this
+    /// point (a mirror of another instance's tap passes its gap on).
+    pub fn mark_gap(&mut self) {
+        if let Some(a) = self.p.audio.get() {
+            a.gap.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// Publish a level record; dropped and counted if the ring is full.
     pub fn level(&mut self, rec: &LevelRec) {
         if self.streams & LEVELS == 0 {

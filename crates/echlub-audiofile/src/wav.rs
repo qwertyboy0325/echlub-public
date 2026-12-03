@@ -16,9 +16,6 @@ impl Decoded {
     }
 }
 
-/// Reads one sample from its bytes.
-type SampleReader = Box<dyn Fn(&[u8]) -> f32>;
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum WavError {
     NotWav,
@@ -26,9 +23,85 @@ pub enum WavError {
     Truncated,
 }
 
-/// Decoded WAV: the audio (1 or 2 channels; more are folded to stereo) and
-/// its sample rate.
-pub fn decode(bytes: &[u8]) -> Result<(Decoded, u32), WavError> {
+/// Where a WAV's audio is and how it is stored: everything [`decode`]
+/// learns from the header, without the samples. A host that holds the
+/// audio in pieces (a file read in slices, chunks fetched one by one) reads
+/// the header once ([`layout`], from the first bytes of the file) and then
+/// turns any run of whole frames of the data section into samples with
+/// [`Layout::decode_frames`], the very conversion [`decode`] uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    /// 1 (integer PCM) or 3 (float), as the format tag says.
+    pub format: u16,
+    /// The file's channels (the decoded audio has `min(2, channels)`).
+    pub channels: u16,
+    pub rate: u32,
+    pub bits: u16,
+    /// Byte offset of the first audio byte in the file.
+    pub data_start: u64,
+    /// Bytes of audio, as declared and as far as the file goes.
+    pub data_len: u64,
+}
+
+impl Layout {
+    /// Bytes of one frame (all channels).
+    pub fn frame_bytes(&self) -> u64 {
+        (self.bits as u64 / 8) * self.channels as u64
+    }
+    /// Whole frames of audio (a trailing partial frame is not one).
+    pub fn frames(&self) -> u64 {
+        self.data_len / self.frame_bytes()
+    }
+    /// Channels of the decoded audio: 1 or 2.
+    pub fn out_channels(&self) -> u16 {
+        self.channels.min(2)
+    }
+
+    /// Append the samples of `raw` (whole frames of the data section, as
+    /// stored) to `out`, interleaved, `out_channels()` per frame; more than
+    /// two channels fold as [`decode`] says. Any `raw` split on frame
+    /// boundaries gives the same samples as the whole.
+    pub fn decode_frames(&self, raw: &[u8], out: &mut Vec<f32>) {
+        match (self.format, self.bits) {
+            (1, 16) => self.run(raw, out, |b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0),
+            (1, 24) => self.run(raw, out, |b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0),
+            (1, 32) => self.run(raw, out, |b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32 / 2_147_483_648.0),
+            // `layout` accepted nothing else.
+            _ => self.run(raw, out, |b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+        }
+    }
+
+    #[inline]
+    fn run(&self, raw: &[u8], out: &mut Vec<f32>, read: impl Fn(&[u8]) -> f32) {
+        let ch = self.channels as usize;
+        let step = self.bits as usize / 8;
+        let frames = raw.len() / (step * ch);
+        out.reserve(frames * ch.min(2));
+        for f in 0..frames {
+            let at = |c: usize| read(&raw[(f * ch + c) * step..]);
+            if ch <= 2 {
+                for c in 0..ch {
+                    out.push(at(c));
+                }
+            } else {
+                // Fold channels 0, 2, ... into the left, 1, 3, ... into the right.
+                let (mut l, mut r) = (0.0, 0.0);
+                for c in 0..ch {
+                    if c % 2 == 0 { l += at(c) } else { r += at(c) }
+                }
+                let k = (ch / 2) as f32;
+                out.push(l / k);
+                out.push(r / k);
+            }
+        }
+    }
+}
+
+/// The header of a WAV: its [`Layout`]. `bytes` are the first bytes of the
+/// file, as many as it takes to reach the `data` chunk's header (every
+/// chunk before it is read whole); `file_len` is the whole file's size, which
+/// bounds `data_len` as [`decode`] bounds it by the bytes it has.
+pub fn layout(bytes: &[u8], file_len: u64) -> Result<Layout, WavError> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err(WavError::NotWav);
     }
@@ -43,7 +116,7 @@ pub fn decode(bytes: &[u8]) -> Result<(Decoded, u32), WavError> {
         // `None`: the declared end does not fit in a `usize` (a 32-bit target):
         // longer than any file.
         let end = body.checked_add(len);
-        if id != b"data" && end.is_none_or(|e| e > bytes.len()) {
+        if id != b"data" && end.is_none_or(|e| e as u64 > file_len || e > bytes.len()) {
             return Err(WavError::Truncated);
         }
         if id == b"fmt " {
@@ -60,37 +133,11 @@ pub fn decode(bytes: &[u8]) -> Result<(Decoded, u32), WavError> {
             if channels == 0 {
                 return Err(WavError::Unsupported("0 channels".into()));
             }
-            let data = &bytes[body..end.map_or(bytes.len(), |e| e.min(bytes.len()))];
-            let ch = channels as usize;
-            let read: SampleReader = match (format, bits) {
-                (1, 16) => Box::new(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0),
-                (1, 24) => Box::new(|b| (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0),
-                (1, 32) => Box::new(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32 / 2_147_483_648.0),
-                (3, 32) => Box::new(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
-                other => return Err(WavError::Unsupported(format!("format {} at {} bits", other.0, other.1))),
-            };
-            let step = bits as usize / 8;
-            let frames = data.len() / (step * ch);
-            let out_ch = ch.min(2);
-            let mut samples = Vec::with_capacity(frames * out_ch);
-            for f in 0..frames {
-                let at = |c: usize| read(&data[(f * ch + c) * step..]);
-                if ch <= 2 {
-                    for c in 0..ch {
-                        samples.push(at(c));
-                    }
-                } else {
-                    // Fold channels 0, 2, ... into the left, 1, 3, ... into the right.
-                    let (mut l, mut r) = (0.0, 0.0);
-                    for c in 0..ch {
-                        if c % 2 == 0 { l += at(c) } else { r += at(c) }
-                    }
-                    let k = (ch / 2) as f32;
-                    samples.push(l / k);
-                    samples.push(r / k);
-                }
+            if !matches!((format, bits), (1, 16) | (1, 24) | (1, 32) | (3, 32)) {
+                return Err(WavError::Unsupported(format!("format {format} at {bits} bits")));
             }
-            return Ok((Decoded { channels: out_ch as u16, samples }, rate));
+            let data_end = end.map_or(file_len, |e| (e as u64).min(file_len));
+            return Ok(Layout { format, channels, rate, bits, data_start: body as u64, data_len: data_end.saturating_sub(body as u64) });
         }
         match end.and_then(|e| e.checked_add(len & 1)) {
             Some(next) => i = next,
@@ -98,6 +145,16 @@ pub fn decode(bytes: &[u8]) -> Result<(Decoded, u32), WavError> {
         }
     }
     Err(WavError::Unsupported("no data chunk".into()))
+}
+
+/// Decoded WAV: the audio (1 or 2 channels; more are folded to stereo) and
+/// its sample rate.
+pub fn decode(bytes: &[u8]) -> Result<(Decoded, u32), WavError> {
+    let lay = layout(bytes, bytes.len() as u64)?;
+    let data = &bytes[lay.data_start as usize..(lay.data_start + lay.data_len) as usize];
+    let mut samples = Vec::new();
+    lay.decode_frames(data, &mut samples);
+    Ok((Decoded { channels: lay.out_channels(), samples }, lay.rate))
 }
 
 /// A WAV's `smpl` chunk (sampler data): the note the file plays at its
@@ -287,6 +344,107 @@ pub fn encode_pcm(samples: &[f32], channels: u16, sample_rate: u32, bits: u8, di
     (b, clipped)
 }
 
+/// What a [`WavWriter`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WavWord {
+    /// 32-bit float, the samples untouched: the bytes of [`encode`] with
+    /// `float`.
+    Float32,
+    /// 16- or 24-bit PCM (`bits` 16 or 24, as [`encode_pcm`] takes it),
+    /// with or without TPDF dither: the bytes of [`encode_pcm`].
+    Pcm { bits: u8, dither: bool },
+}
+
+/// [`encode`] (float) and [`encode_pcm`] a block at a time: the header
+/// first (the data length is known up front: `samples` in all), then each
+/// block's bytes. One dither stream runs across the blocks, so the bytes,
+/// concatenated, are the whole-buffer encoder's for the same samples,
+/// however they are split. Allocates nothing per block beyond what `out`
+/// grows by.
+#[derive(Debug, Clone)]
+pub struct WavWriter {
+    word: WavWord,
+    noise: Tpdf,
+    clipped: usize,
+    declared: u64,
+    written: u64,
+}
+
+impl WavWriter {
+    /// A writer for `samples` interleaved samples (all channels) and the
+    /// header to write first.
+    pub fn new(word: WavWord, channels: u16, sample_rate: u32, samples: u64) -> (WavWriter, Vec<u8>) {
+        let (tag, bytes_per, bits) = match word {
+            WavWord::Float32 => (3u16, 4usize, 32u16),
+            WavWord::Pcm { bits, .. } if bits >= 24 => (1, 3, 24),
+            WavWord::Pcm { .. } => (1, 2, 16),
+        };
+        let data_len = samples as usize * bytes_per;
+        let mut b = Vec::with_capacity(44);
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_len as u32).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&tag.to_le_bytes());
+        b.extend_from_slice(&channels.to_le_bytes());
+        b.extend_from_slice(&sample_rate.to_le_bytes());
+        b.extend_from_slice(&(sample_rate * channels as u32 * bytes_per as u32).to_le_bytes());
+        b.extend_from_slice(&(channels * bytes_per as u16).to_le_bytes());
+        b.extend_from_slice(&bits.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(data_len as u32).to_le_bytes());
+        (WavWriter { word, noise: Tpdf::new(DITHER_SEED), clipped: 0, declared: samples, written: 0 }, b)
+    }
+
+    /// The next block of interleaved samples, appended to `out` as bytes.
+    pub fn push(&mut self, samples: &[f32], out: &mut Vec<u8>) {
+        self.written += samples.len() as u64;
+        match self.word {
+            WavWord::Float32 => {
+                out.reserve(samples.len() * 4);
+                for &s in samples {
+                    out.extend_from_slice(&s.to_le_bytes());
+                }
+            }
+            WavWord::Pcm { bits, dither } => {
+                let bits = if bits >= 24 { 24u8 } else { 16 };
+                let bytes_per = bits as usize / 8;
+                let scale = if bits == 16 { 32767.0f64 } else { 8_388_607.0 };
+                out.reserve(samples.len() * bytes_per);
+                for &s in samples {
+                    if s.abs() > 1.0 || s.is_nan() {
+                        self.clipped += 1;
+                    }
+                    let x = if s.is_nan() { 0.0 } else { (s as f64).clamp(-1.0, 1.0) * scale };
+                    let q = if dither { x + self.noise.sample() } else { x };
+                    let v = (q.round() as i32).clamp(-(scale as i32), scale as i32);
+                    out.extend_from_slice(&v.to_le_bytes()[..bytes_per]);
+                }
+            }
+        }
+    }
+
+    /// Samples beyond full scale (or NaN) clamped so far (integer words;
+    /// always 0 for float), as [`encode_pcm`] counts them.
+    pub fn clipped(&self) -> usize {
+        self.clipped
+    }
+
+    /// Samples pushed so far.
+    pub fn written(&self) -> u64 {
+        self.written
+    }
+
+    /// Done: the clipped count, or an error when the samples pushed are not
+    /// the count the header declared (the file would be malformed).
+    pub fn finish(self) -> Result<usize, WavError> {
+        if self.written != self.declared {
+            return Err(WavError::Unsupported(format!("{} samples written, {} declared in the header", self.written, self.declared)));
+        }
+        Ok(self.clipped)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,6 +603,71 @@ mod tests {
         let (back, _) = decode(&f).unwrap();
         echlub_rt_testkit::bits::assert_same_bits(&back.samples, &x[..10], "32-bit float");
         assert_eq!(f.len(), 44 + 40);
+    }
+
+    /// Splits `0..len` into blocks of pseudo-random sizes (empty ones
+    /// included), from `seed`.
+    fn splits(len: usize, seed: u32) -> Vec<std::ops::Range<usize>> {
+        let mut r = seed | 1;
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < len {
+            r ^= r << 13;
+            r ^= r >> 17;
+            r ^= r << 5;
+            let n = match r % 7 {
+                0 => 0,
+                1 => 1,
+                2 => 2 * (r as usize >> 8) % 9_000,
+                _ => (r as usize >> 8) % 1_200,
+            };
+            let end = (at + n).min(len);
+            out.push(at..end);
+            at = end;
+        }
+        out
+    }
+
+    /// The streaming writer, in any split of the samples (blocks of one
+    /// sample, odd blocks that cut a frame, empty ones, one block), gives
+    /// the whole-buffer encoder's bytes and clip count for every word it
+    /// offers: through clipping, NaN, infinities, -0.0 and tiny values.
+    #[test]
+    fn the_streaming_writer_is_byte_identical_to_the_whole_buffer_encoders() {
+        let mut x = music(30_011 * 2);
+        x[3] = 1.5;
+        x[4] = -7.0;
+        x[5] = f32::NAN;
+        x[6] = f32::INFINITY;
+        x[7] = f32::NEG_INFINITY;
+        x[8] = -0.0;
+        x[9] = 1e-38;
+        x[10] = 1.0;
+        x[11] = -1.0;
+        let words = [WavWord::Float32, WavWord::Pcm { bits: 16, dither: true }, WavWord::Pcm { bits: 24, dither: true }, WavWord::Pcm { bits: 16, dither: false }, WavWord::Pcm { bits: 24, dither: false }];
+        for (ch, rate) in [(2u16, 48_000u32), (1, 44_100)] {
+            for word in words {
+                let (whole, clipped) = match word {
+                    WavWord::Float32 => (encode(&x, ch, rate, true), 0),
+                    WavWord::Pcm { bits, dither } => encode_pcm(&x, ch, rate, bits, dither),
+                };
+                for (seed, splits) in [(0u32, std::iter::once(0..x.len()).collect::<Vec<_>>()), (1, (0..x.len()).map(|i| i..i + 1).collect()), (7, splits(x.len(), 7)), (99, splits(x.len(), 99))] {
+                    let (mut w, mut bytes) = WavWriter::new(word, ch, rate, x.len() as u64);
+                    for r in splits {
+                        w.push(&x[r], &mut bytes);
+                    }
+                    assert_eq!(w.clipped(), clipped, "{word:?} split {seed}");
+                    assert_eq!(w.finish(), Ok(clipped));
+                    assert!(bytes == whole, "{word:?}, {ch} channels, split {seed}: the bytes differ");
+                }
+            }
+        }
+        // Empty, and a count that is not what the header said.
+        let (w, b) = WavWriter::new(WavWord::Float32, 2, 48_000, 0);
+        assert_eq!((b, w.finish()), (encode(&[], 2, 48_000, true), Ok(0)));
+        let (mut w, mut b) = WavWriter::new(WavWord::Pcm { bits: 24, dither: true }, 2, 48_000, 10);
+        w.push(&x[..8], &mut b);
+        assert!(w.finish().is_err(), "fewer samples than declared");
     }
 
     // --- Malformed and truncated input: an error or a shorter decode, never a panic ---

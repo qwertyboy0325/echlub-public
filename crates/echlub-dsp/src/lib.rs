@@ -11,7 +11,10 @@
 
 pub mod fft;
 pub mod math;
+pub mod pan;
 pub mod tilt;
+
+pub use pan::PanLaw;
 
 /// Decibels to a linear gain; at or below -120 dB it is silence.
 pub fn db_to_gain(db: f32) -> f32 {
@@ -104,6 +107,32 @@ pub fn peak(x: &[f32]) -> f32 {
     x.iter().fold(0.0f32, |m, v| m.max(v.abs()))
 }
 
+/// The number of frames [`resample`] makes of `n` frames at `from` Hz
+/// brought to `to` Hz (and `n` when the rates are equal).
+pub fn resampled_len(n: u64, from: u32, to: u32) -> u64 {
+    if from == to {
+        n
+    } else {
+        n * to as u64 / from as u64
+    }
+}
+
+/// Output frame `k` of the resampler: the cubic Hermite through the four
+/// source frames around `k * step`, read through `at` (which clamps at the
+/// file's ends). The one definition [`resample`] and [`resample_range`]
+/// share, so a page of output equals the same frames of the whole.
+#[inline]
+fn resample_at(k: u64, step: f64, at: impl Fn(isize) -> f32) -> f32 {
+    let t = k as f64 * step;
+    let i = t.floor() as isize;
+    let f = (t - i as f64) as f32;
+    let (y0, y1, y2, y3) = (at(i - 1), at(i), at(i + 1), at(i + 2));
+    let c1 = 0.5 * (y2 - y0);
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+    ((c3 * f + c2) * f + c1) * f + y1
+}
+
 /// Resample `x` from `from` Hz to `to` Hz (cubic Hermite). Allocates: for
 /// importing files off the audio thread, not for live use.
 pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
@@ -113,18 +142,47 @@ pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
     let n = ((x.len() as u64 * to as u64) / from as u64) as usize;
     let step = from as f64 / to as f64;
     let at = |i: isize| x[i.clamp(0, x.len() as isize - 1) as usize];
-    (0..n)
-        .map(|k| {
-            let t = k as f64 * step;
-            let i = t.floor() as isize;
-            let f = (t - i as f64) as f32;
-            let (y0, y1, y2, y3) = (at(i - 1), at(i), at(i + 1), at(i + 2));
-            let c1 = 0.5 * (y2 - y0);
-            let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
-            let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
-            ((c3 * f + c2) * f + c1) * f + y1
-        })
-        .collect()
+    (0..n as u64).map(|k| resample_at(k, step, at)).collect()
+}
+
+/// The source frames `[first, end)` that output frames `k0..k1` of
+/// [`resample`] read from a file of `total` frames: output `k` reads
+/// `floor(k * step) - 1 ..= floor(k * step) + 2`, clamped to the file (a
+/// two-frame halo either side of the page, taken from the neighbouring
+/// data; the clamp is the file's, not the page's). Equal rates read the
+/// frames themselves. Empty when there is nothing to read.
+pub fn resample_source_range(total: u64, from: u32, to: u32, k0: u64, k1: u64) -> std::ops::Range<u64> {
+    if total == 0 || k1 <= k0 {
+        return 0..0;
+    }
+    if from == to {
+        return k0.min(total)..k1.min(total);
+    }
+    let step = from as f64 / to as f64;
+    let lo = ((k0 as f64 * step).floor() as i64 - 1).max(0) as u64;
+    let hi = ((((k1 - 1) as f64 * step).floor() as i64 + 2).max(0) as u64).min(total - 1);
+    lo.min(total - 1)..hi + 1
+}
+
+/// Output frames `k0 .. k0 + out.len()` of `resample(whole, from, to)`,
+/// made from `x`: the source frames `x0 .. x0 + x.len()` of a file that is
+/// `total` frames long (at least [`resample_source_range`] of the page).
+/// Bit-identical to the same frames of the whole, because it is the same
+/// function of the global `k` and the file's ends. `out` must lie inside
+/// [`resampled_len`].
+pub fn resample_range(x: &[f32], x0: u64, total: u64, from: u32, to: u32, k0: u64, out: &mut [f32]) {
+    if from == to {
+        for (j, o) in out.iter_mut().enumerate() {
+            *o = x[(k0 + j as u64 - x0) as usize];
+        }
+        return;
+    }
+    let step = from as f64 / to as f64;
+    let last = total as isize - 1;
+    let at = |i: isize| x[(i.clamp(0, last) as u64 - x0) as usize];
+    for (j, o) in out.iter_mut().enumerate() {
+        *o = resample_at(k0 + j as u64, step, at);
+    }
 }
 
 #[cfg(test)]
@@ -212,4 +270,41 @@ mod tests {
             .fold(0.0f32, f32::max);
         assert!(worst < 1e-3, "{worst}");
     }
+
+    /// A page of the resampler, made from only its source window (halo
+    /// included), is the same bits as those frames of the whole, for every
+    /// page size and rate pair, at the file's ends too.
+    #[test]
+    fn resample_range_equals_the_same_frames_of_the_whole() {
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut noise = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 40) as f32 / 8_388_608.0) - 1.0
+        };
+        for total in [1usize, 2, 3, 5, 100, 1_001, 20_000] {
+            let x: Vec<f32> = (0..total).map(|_| noise()).collect();
+            for (from, to) in [(44_100u32, 48_000u32), (48_000, 44_100), (48_000, 48_000), (22_050, 48_000), (96_000, 48_000), (8_000, 48_000)] {
+                let whole = resample(&x, from, to);
+                assert_eq!(whole.len() as u64, resampled_len(total as u64, from, to));
+                for page in [1usize, 2, 7, 127, 1_000, 32_768] {
+                    let mut k0 = 0usize;
+                    while k0 < whole.len() {
+                        let k1 = (k0 + page).min(whole.len());
+                        let r = resample_source_range(total as u64, from, to, k0 as u64, k1 as u64);
+                        assert!(r.end <= total as u64 && r.start <= r.end);
+                        let mut out = vec![0.0f32; k1 - k0];
+                        resample_range(&x[r.start as usize..r.end as usize], r.start, total as u64, from, to, k0 as u64, &mut out);
+                        for (j, v) in out.iter().enumerate() {
+                            assert_eq!(v.to_bits(), whole[k0 + j].to_bits(), "total {total} {from}->{to} page {page} frame {}", k0 + j);
+                        }
+                        k0 = k1;
+                    }
+                }
+            }
+        }
+    }
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

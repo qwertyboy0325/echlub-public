@@ -665,6 +665,132 @@ impl<S: AsRef<[i32]>> Stepper<S> {
     }
 }
 
+/// Bytes before the first frame: `fLaC` and the STREAMINFO block. A
+/// [`FlacWriter`]'s header is this long, so it can be written over its
+/// placeholder at the start of the file.
+pub const HEADER_LEN: usize = 42;
+
+/// [`encode`] and [`encode_f32`] a block at a time, for a file written as
+/// it is rendered. Frames are cut at every [`BLOCK_SIZE`] frames of the
+/// stream (blocks pushed are buffered until a frame is whole), so the
+/// frames, and with them every byte, are the whole-buffer encoder's for
+/// the same samples however they are split; only the header needs the
+/// whole stream (total samples, the MD5, the smallest and largest frame):
+/// write [`FlacWriter::placeholder`] first and, at the end, the header
+/// [`FlacWriter::finish`] gives over it (the same [`HEADER_LEN`] bytes).
+pub struct FlacWriter {
+    ch: usize,
+    bits: u8,
+    rate: u32,
+    /// Interleaved samples of the frame being filled (fewer than a frame).
+    pending: Vec<i32>,
+    md5: Md5,
+    min_frame: usize,
+    max_frame: usize,
+    frames: u64,
+    index: u64,
+    clipped: usize,
+}
+
+impl FlacWriter {
+    /// A writer for `channels` (1 or 2) at `bits` (16 or 24) and
+    /// `sample_rate`, refused as [`encode`] refuses them.
+    pub fn new(channels: u16, bits: u8, sample_rate: u32) -> Result<FlacWriter, FlacError> {
+        // The same checks as the whole-buffer encoder, on an empty signal.
+        Stepper::new(&[0i32; 0][..], channels, bits, sample_rate)?;
+        let ch = channels as usize;
+        Ok(FlacWriter { ch, bits, rate: sample_rate, pending: Vec::with_capacity(BLOCK_SIZE * ch), md5: Md5::new(), min_frame: usize::MAX, max_frame: 0, frames: 0, index: 0, clipped: 0 })
+    }
+
+    /// What to write first, in the header's place.
+    pub fn placeholder() -> [u8; HEADER_LEN] {
+        [0; HEADER_LEN]
+    }
+
+    /// The next interleaved float samples, converted as [`float_to_pcm`]
+    /// converts them (clamped, no dither; clipped samples counted); the
+    /// frames completed are appended to `out`.
+    pub fn push_f32(&mut self, samples: &[f32], out: &mut Vec<u8>) {
+        let pcm = float_to_pcm(samples, self.bits);
+        self.clipped += pcm.clipped;
+        self.push_valid(&pcm.samples, out);
+    }
+
+    /// The next interleaved integer samples (each within the bit depth's
+    /// range, else [`FlacError::OutOfRange`] and nothing is taken); the
+    /// frames completed are appended to `out`.
+    pub fn push(&mut self, samples: &[i32], out: &mut Vec<u8>) -> Result<(), FlacError> {
+        let (lo, hi) = (-(1i32 << (self.bits - 1)), (1i32 << (self.bits - 1)) - 1);
+        if samples.iter().any(|&s| s < lo || s > hi) {
+            return Err(FlacError::OutOfRange);
+        }
+        self.push_valid(samples, out);
+        Ok(())
+    }
+
+    fn push_valid(&mut self, mut samples: &[i32], out: &mut Vec<u8>) {
+        let whole = BLOCK_SIZE * self.ch;
+        while !samples.is_empty() {
+            let take = (whole - self.pending.len()).min(samples.len());
+            self.pending.extend_from_slice(&samples[..take]);
+            samples = &samples[take..];
+            if self.pending.len() == whole {
+                self.flush(out);
+            }
+        }
+    }
+
+    /// Encode the pending samples as one frame (a whole one, or the last).
+    fn flush(&mut self, out: &mut Vec<u8>) {
+        let (ch, bytes_per) = (self.ch, self.bits as usize / 8);
+        let part = &self.pending;
+        let mut raw = Vec::with_capacity(part.len() * bytes_per);
+        for &s in part {
+            raw.extend_from_slice(&s.to_le_bytes()[..bytes_per]);
+        }
+        self.md5.update(&raw);
+        let planes: Vec<Vec<i32>> = (0..ch).map(|c| part.iter().skip(c).step_by(ch).copied().collect()).collect();
+        let f = frame(self.index, &planes, self.bits as u32, self.rate);
+        self.min_frame = self.min_frame.min(f.len());
+        self.max_frame = self.max_frame.max(f.len());
+        out.extend_from_slice(&f);
+        self.frames += (part.len() / ch) as u64;
+        self.index += 1;
+        self.pending.clear();
+    }
+
+    /// Samples beyond full scale clamped by [`FlacWriter::push_f32`] so far.
+    pub fn clipped(&self) -> usize {
+        self.clipped
+    }
+
+    /// The last (shorter) frame, if any, appended to `out`; then the header
+    /// to write over the placeholder, and the MD5 of the audio.
+    /// [`FlacError::Ragged`] when the samples pushed are not a whole number
+    /// of frames (nothing is appended then).
+    pub fn finish(mut self, out: &mut Vec<u8>) -> Result<([u8; HEADER_LEN], [u8; 16]), FlacError> {
+        if !self.pending.len().is_multiple_of(self.ch) {
+            return Err(FlacError::Ragged);
+        }
+        if !self.pending.is_empty() {
+            self.flush(out);
+        }
+        let min_frame = if self.index == 0 { 0 } else { self.min_frame };
+        let digest = self.md5.finish();
+        let mut h = [0u8; HEADER_LEN];
+        h[0..4].copy_from_slice(b"fLaC");
+        h[4..8].copy_from_slice(&[0x80, 0, 0, 34]);
+        h[8..10].copy_from_slice(&(BLOCK_SIZE as u16).to_be_bytes());
+        h[10..12].copy_from_slice(&(BLOCK_SIZE as u16).to_be_bytes());
+        h[12..15].copy_from_slice(&(min_frame as u32).to_be_bytes()[1..]);
+        h[15..18].copy_from_slice(&(self.max_frame as u32).to_be_bytes()[1..]);
+        let packed: u64 = (self.rate as u64) << 44 | (self.ch as u64 - 1) << 41 | (self.bits as u64 - 1) << 36 | self.frames;
+        h[18..26].copy_from_slice(&packed.to_be_bytes());
+        h[26..42].copy_from_slice(&digest);
+        Ok((h, digest))
+    }
+}
+
 #[cfg(test)]
 #[path = "flac_tests.rs"]
 mod tests;

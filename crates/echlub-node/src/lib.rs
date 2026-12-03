@@ -298,3 +298,7 @@ pub trait NodeFactory: Send + Sync + std::fmt::Debug {
     }
     fn as_any(&self) -> &dyn Any;
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

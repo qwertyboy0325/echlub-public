@@ -1,5 +1,28 @@
 # echlub-audiofile
 
+```rust
+use echlub_audiofile::{flac, wav};
+
+// A tenth of a second of a 440 Hz tone, stereo, 48 kHz.
+let samples: Vec<f32> = (0..4800)
+    .flat_map(|i| {
+        let v = 0.5 * (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin();
+        [v, v]
+    })
+    .collect();
+
+// A 32-bit float WAV, read back: the same samples.
+let bytes = wav::encode(&samples, 2, 48_000, true);
+let (decoded, rate) = wav::decode(&bytes).unwrap();
+assert_eq!((decoded.channels, rate), (2, 48_000));
+assert_eq!(decoded.samples, samples);
+
+// A 16-bit FLAC from this crate's own encoder (no dependency): much smaller than the WAV.
+let (flac_file, clipped) = flac::encode_f32(&samples, 2, 16, 48_000).unwrap();
+assert_eq!(clipped, 0);
+assert!(flac_file.bytes.starts_with(b"fLaC") && flac_file.bytes.len() < bytes.len() / 2);
+```
+
 Audio files: the WAV codec, a FLAC encoder, AIFF and CAF readers and the crash-safe streaming writer for recordings with its repair step.
 
 Part of the EchLub DAW's module split; the layering of the crates is described in
