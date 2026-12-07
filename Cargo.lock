@@ -12,6 +12,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "echlub-analysis-cli"
+version = "0.1.0"
+dependencies = [
+ "echlub-analysis",
+ "echlub-audiofile",
+]
+
+[[package]]
 name = "echlub-analysis-web"
 version = "0.1.0"
 dependencies = [

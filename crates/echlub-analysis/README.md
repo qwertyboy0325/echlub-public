@@ -5,12 +5,23 @@ threads; builds for `wasm32-unknown-unknown`.
 
 | Module | What it does |
 | --- | --- |
+| `window` | Analysis windows (rectangle, Hann, Hamming, Blackman-Harris, flat-top) with their coherent gain, noise bandwidth and sidelobe envelope. |
+| `spectrum` | The spectrum of a stretch, scaled as sine amplitude (a sine of amplitude `A` reads `A`) and as power per bin (summing a band gives its mean square). |
+| `peaks` | The tones that stand out of a spectrum, placed between bins; sidelobes and skirt ripples of louder peaks left out. |
+| `bands` | Octave and fractional-octave band levels on the IEC 61260 base-10 centres (brick-wall bins, not a meter's filters). |
+| `stft` | Spectrograms. |
+| `modal` | A ringing sound as a sum of decaying sines: each mode's frequency, decay rate (T60, Q), amplitude and phase, by a matrix pencil fit in a narrow band around each peak, with a spread from fits on three parts of the mode's life. Separates modes closer than the FFT resolves. |
 | `pitch` | Monophonic pitch tracking (YIN, de Cheveigné & Kawahara 2002) with an octave check and level gating. |
 | `hits` | Hits in a recording: sudden level rises over the noise floor, each with low/high band energy shares, spectral centroid, zero-crossing rate, decay time and number of bursts. |
 | `onset` | Onsets of a stereo source and how long each hit's low body lasts. |
 | `partials` | The partials of a ringing tone and a stiff-string fit `f_n = n f0 sqrt(1 + B n^2)` (least squares, a straight line in `n^2`). |
 | `string` | Tension from `f0`, length and mass per length; the clamped-end correction; expected inharmonicity and the Young's modulus a measured `B` implies. |
 | `filter`, `stats`, `units`, `testsignal` | Biquads, percentiles, Hz/MIDI/cents/dB, deterministic test signals. |
+
+## From the command line
+
+[`echlub-analysis-cli`](../echlub-analysis-cli) (`echlub-analyze`) runs
+every module on WAV, AIFF or CAF files and writes CSV or JSON.
 
 ## A plucked string's tension
 
@@ -33,6 +44,11 @@ length vibrates, is for a calibration against a tension meter to settle.
 
 ## Status
 
+- `window`, `spectrum`, `peaks`, `bands`, `stft` and `modal` are tested
+  against signals whose answer is known: sines between bins, white noise,
+  decaying modes in noise (frequency within 0.01 Hz, decay rate and
+  amplitude within 2 %, two modes 4 Hz apart in half a second separated).
+  They have not yet been compared with another tool on real recordings.
 - `pitch` and `hits` were tuned on voices and on synthesised mouth and
   hand sounds; for other sources their thresholds are starting points.
 - `partials` and `string` are tested on synthetic stiff-wire plucks only

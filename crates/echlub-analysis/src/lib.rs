@@ -1,5 +1,19 @@
 //! Analysis of recorded sound, on plain sample buffers.
 //!
+//! Spectra and levels:
+//! - [`window`]: analysis windows, their coherent gain, noise bandwidth
+//!   and leakage.
+//! - [`spectrum`]: the spectrum of a stretch, as sine amplitude and as
+//!   power per bin.
+//! - [`peaks`]: the tones that stand out of a spectrum, between bins.
+//! - [`bands`]: octave and fractional-octave band levels (IEC 61260
+//!   centres).
+//! - [`stft`]: short-time spectra (spectrograms).
+//! - [`modal`]: a ringing sound as decaying sines, each mode's frequency,
+//!   decay rate (T60, Q), amplitude and phase, beyond the FFT's
+//!   resolution (matrix pencil).
+//!
+//! Time and pitch:
 //! - [`pitch`]: monophonic pitch tracking (YIN) with level gating.
 //! - [`hits`]: hits in a recording (sudden level rises over the noise
 //!   floor), each with band energy shares, centroid, zero-crossing rate,
@@ -16,9 +30,8 @@
 //!   others share.
 //!
 //! Platform-neutral: no I/O, no clock, no threads; builds for
-//! `wasm32-unknown-unknown`. The `pluck` example reads a WAV file and
-//! reports each hit's pitch, partials and, given the string's length and
-//! mass, its tension.
+//! `wasm32-unknown-unknown`. The command-line tool `echlub-analyze`
+//! (crate `echlub-analysis-cli`) runs all of it on audio files.
 //!
 //! Every threshold in [`pitch`] and [`hits`] was set on voices and on
 //! synthesised mouth and hand sounds; for another source they are
@@ -26,13 +39,20 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bands;
 pub mod filter;
 pub mod hits;
+mod linalg;
+pub mod modal;
 pub mod onset;
 pub mod partials;
+pub mod peaks;
 pub mod pitch;
 pub mod pluck;
+pub mod spectrum;
 pub mod stats;
+pub mod stft;
 pub mod string;
 pub mod testsignal;
 pub mod units;
+pub mod window;

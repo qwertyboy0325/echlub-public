@@ -10,6 +10,7 @@ members = [
     "crates/echlub-tempo-map",
     "crates/echlub-analysis",
     "crates/echlub-analysis-web",
+    "crates/echlub-analysis-cli",
 ]
 
 [workspace.package]
@@ -28,3 +29,4 @@ echlub-paged-audio = { path = "crates/echlub-paged-audio" }
 echlub-tempo-map = { path = "crates/echlub-tempo-map" }
 echlub-analysis = { path = "crates/echlub-analysis" }
 echlub-analysis-web = { path = "crates/echlub-analysis-web" }
+echlub-analysis-cli = { path = "crates/echlub-analysis-cli" }
