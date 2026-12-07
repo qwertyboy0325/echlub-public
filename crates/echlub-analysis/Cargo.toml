@@ -1,0 +1,19 @@
+[package]
+name = "echlub-analysis"
+description = "Analysis of recorded sound: YIN pitch tracking, hit and onset detection with per-hit features, partial frequencies and inharmonicity, string tension"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+
+[features]
+# Serialize and Deserialize on the hit types.
+serde = ["dep:serde"]
+
+[dependencies]
+# The FFT (same bits on every platform).
+echlub-dsp = { workspace = true }
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The `pluck` example reads WAV files.
+echlub-audiofile = { workspace = true }

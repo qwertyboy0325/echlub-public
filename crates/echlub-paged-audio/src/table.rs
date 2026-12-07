@@ -27,7 +27,7 @@
 //!   the types cannot check.
 
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{fence, AtomicPtr, AtomicU64, Ordering};
 
 /// Engine-rate frames per page: 256 KiB of stereo `f32`.
 pub const PAGE_FRAMES: u32 = 32_768;
@@ -47,9 +47,16 @@ impl RenderEpoch {
         RenderEpoch(AtomicU64::new(0))
     }
     /// Audio thread: a render call begins.
+    ///
+    /// The `SeqCst` fence pairs with the `SeqCst` fences in
+    /// [`PagedAudio::install`] and [`PagedAudio::evict`] to forbid the
+    /// store-buffering reordering where the audio thread bumps the epoch
+    /// and still loads an evicted pointer while the loader swaps the slot
+    /// and still reads the pre-bump epoch.
     #[inline]
     pub fn bump(&self) {
         self.0.fetch_add(1, Ordering::Release);
+        fence(Ordering::SeqCst);
     }
     /// The epoch as of now.
     #[inline]
@@ -197,6 +204,10 @@ impl PagedAudio {
         }
         let new = Box::into_raw(Box::new(page));
         let old = slot.swap(new, Ordering::AcqRel);
+        // Pairs with `RenderEpoch::bump`'s SeqCst fence (store-buffering):
+        // ensures any render call whose `page()` can still load `old` has
+        // not yet published a post-bump epoch that `epoch.now()` misses.
+        fence(Ordering::SeqCst);
         retire.push(old, epoch.now());
         Ok(())
     }
@@ -207,6 +218,9 @@ impl PagedAudio {
     pub fn evict(&self, i: usize, retire: &mut RetireList, epoch: &RenderEpoch) -> bool {
         let Some(slot) = self.pages.get(i) else { return false };
         let old = slot.swap(std::ptr::null_mut(), Ordering::AcqRel);
+        // Pairs with `RenderEpoch::bump`'s SeqCst fence (same store-buffering
+        // ordering as `install`).
+        fence(Ordering::SeqCst);
         retire.push(old, epoch.now())
     }
 
@@ -405,6 +419,47 @@ mod tests {
                 t.install(i, Page::new(vec![i as f32; 8]), &mut retire, &epoch).unwrap();
             }
             retire.collect(&epoch);
+        }
+        stop.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+    }
+
+    /// Tight single-slot stress test for the store-buffering pairing between
+    /// `RenderEpoch::bump` (`fetch_add(Release)` + `fence(SeqCst)` + `page(Acquire)`)
+    /// and `install`/`evict` (`swap(AcqRel)` + `fence(SeqCst)` + `epoch.now(Acquire)`).
+    /// Each installed page carries a distinct generation tag so a reader that
+    /// saw a freed or overwritten page would observe a mismatch.
+    #[test]
+    fn single_slot_store_buffering_stress() {
+        use std::sync::Arc;
+        let t = Arc::new(PagedAudio::new(1, 8, 8));
+        let epoch = Arc::new(RenderEpoch::new());
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let (t, epoch, stop) = (t.clone(), epoch.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut reads = 0u64;
+                while !stop.load(Ordering::Relaxed) {
+                    epoch.bump();
+                    if let Some(p) = t.page(0) {
+                        let s = p.samples();
+                        let tag = s[0];
+                        assert!(s.iter().all(|&v| v == tag), "page torn or freed: {s:?}");
+                        reads += 1;
+                    }
+                }
+                reads
+            })
+        };
+        let mut retire = RetireList::new();
+        for generation in 1..=50_000u32 {
+            let tag = generation as f32;
+            t.install(0, Page::new(vec![tag; 8]), &mut retire, &epoch).unwrap();
+            retire.collect(&epoch);
+            if generation % 2 == 0 {
+                t.evict(0, &mut retire, &epoch);
+                retire.collect(&epoch);
+            }
         }
         stop.store(true, Ordering::Relaxed);
         reader.join().unwrap();

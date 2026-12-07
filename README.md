@@ -18,12 +18,14 @@ AudioWorklet 範例，和兩篇說明文件。文件與程式碼以英文為主�
 | A real-time audio function must never allocate, and you want a test that proves it | [`echlub-rt-testkit`](crates/echlub-rt-testkit) |
 | The audio thread reads a buffer that another thread loads and frees, with no locks | [`echlub-paged-audio`](crates/echlub-paged-audio) |
 | Converting between ticks and sample frames across tempo changes; bars, beats, quantize | [`echlub-tempo-map`](crates/echlub-tempo-map) |
+| [`echlub-analysis`](crates/echlub-analysis) | Analysis of recorded sound: YIN pitch tracking, hit and onset detection with per-hit features, the partials of a ringing tone with a stiff-string fit (`f0` and inharmonicity `B`), and string tension for pinned or clamped ends. A `pluck` example reads a WAV file and reports all of it per hit. | The stiffness fit is a straight line in `n^2` (`(f_n/n)^2 = f0^2 + f0^2 B n^2`), each partial predicted from those already found, so strongly sharp upper partials are still found. On synthetic stiff-wire plucks the tension comes back within 0.2 %; real strings have not been measured yet. |
 | Your mix is 3 dB louder or quieter in another program (pan law) | [`docs/guides/pan-laws.md`](docs/guides/pan-laws.md), `PanLaw` in [`echlub-dsp`](crates/echlub-dsp) |
 | Browser audio glitches when the page is busy, and you cannot use SharedArrayBuffer | [`examples/audioworklet-worker-pull`](examples/audioworklet-worker-pull), [`docs/guides/audioworklet-from-a-worker.md`](docs/guides/audioworklet-from-a-worker.md) |
 | Writing WAV or FLAC with no dependencies, or recovering a recording after a crash | [`echlub-audiofile`](crates/echlub-audiofile) |
 | The same project renders differently on two machines | [`docs/architecture/daw-cross-platform-identity.md`](docs/architecture/daw-cross-platform-identity.md), `math` in [`echlub-dsp`](crates/echlub-dsp) |
 | Letting a UI watch an effect's signal without any way to change the sound | `tap` in [`echlub-node`](crates/echlub-node) |
 | Real-time threads and workgroups on macOS | [`echlub-rt-thread`](crates/echlub-rt-thread) |
+| Reading a string's tension from a recording of it being plucked; pitch tracking, hit detection, partials and inharmonicity | [`echlub-analysis`](crates/echlub-analysis) |
 | How the engine's claims are tested, and what is not measured | [`docs/architecture/daw-evidence.md`](docs/architecture/daw-evidence.md) |
 | How the crates fit together | [`docs/architecture/daw-module-map.md`](docs/architecture/daw-module-map.md) |
 
@@ -96,7 +98,7 @@ Platform notes:
 - `echlub-rt-thread` only does something on macOS (macOS 12 or later for work intervals). On
   every other platform it compiles to stubs: its functions report "not available" and the tests
   assert exactly that. The macOS paths are therefore only exercised by running the tests on a Mac.
-- `echlub-audiofile`, `echlub-node`, `echlub-dsp`, `echlub-paged-audio`, `echlub-tempo-map` and
+- `echlub-audiofile`, `echlub-node`, `echlub-dsp`, `echlub-paged-audio`, `echlub-tempo-map`, `echlub-analysis` and
   `echlub-rt-testkit` use no platform-specific code and are intended to build for
   `wasm32-unknown-unknown`.
 - Development and the figures in the documents come from Apple silicon Macs and one x86-64 Linux

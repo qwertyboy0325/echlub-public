@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>撥弦測張力 · 輻條張力分析</title>
+<style>
+  :root {
+    --bg: #fafaf8; --panel: #ffffff; --ink: #1c1c1a; --muted: #6b6a65; --line: #e2e0da;
+    --accent: #2a6fd6; --accent-ink: #ffffff; --warn-bg: #fff6e5; --warn-ink: #7a4b00;
+    --plot-bg: #ffffff; --grid: #ecebe6; --trace: #2a6fd6; --mark: #e0582a; --fit: #1a9e73; --span: rgba(42,111,214,0.10);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #a09f98; --line: #34332f;
+      --accent: #4b8ff0; --warn-bg: #3a2c10; --warn-ink: #f4d08a;
+      --plot-bg: #1a1a18; --grid: #2c2b28; --trace: #5b9af2; --mark: #f07a4b; --fit: #3cc490; --span: rgba(91,154,242,0.14);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.6; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 24px; font-weight: 600; margin: 0 0 4px; }
+  h2 { font-size: 17px; font-weight: 600; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button, .filebtn {
+    font: inherit; font-size: 15px; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.rec { background: #d23c3c; border-color: #d23c3c; color: #fff; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .filebtn input { display: none; }
+  .drop { border: 1.5px dashed var(--line); border-radius: 10px; padding: 14px; color: var(--muted); text-align: center; margin-top: 12px; }
+  .drop.over { border-color: var(--accent); color: var(--accent); }
+  .meter { flex: 1 1 160px; height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; min-width: 120px; }
+  .meter > div { height: 100%; width: 0; background: var(--fit); transition: width 60ms linear; }
+  .status { color: var(--muted); font-size: 14px; min-height: 1.6em; margin-top: 8px; }
+  .status.err { color: #d23c3c; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 16px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
+  input[type=number], select { font: inherit; font-size: 15px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  .note { background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-top: 12px; }
+  canvas { width: 100%; display: block; background: var(--plot-bg); border: 1px solid var(--line); border-radius: 8px; }
+  .tablewrap { overflow-x: auto; margin-top: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  th:first-child, td:first-child { text-align: left; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--span); }
+  tr.sel { background: var(--span); }
+  .big { font-weight: 600; }
+  .muted { color: var(--muted); }
+  .two { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+  @media (max-width: 720px) { .two { grid-template-columns: 1fr; } }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin: 8px 0; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
+  footer p { margin: 6px 0; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>撥弦測張力</h1>
+  <p class="sub">撥一下輻條，錄下聲音，從泛音算出張力。所有計算都在這個瀏覽器裡進行，錄音不會上傳。</p>
+
+  <section>
+    <h2>1. 錄音</h2>
+    <div class="row">
+      <button id="rec" class="rec">● 開始錄音</button>
+      <div class="meter" aria-hidden="true"><div id="level"></div></div>
+      <span id="rectime" class="muted">0.0 s</span>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label class="filebtn">選擇錄音檔…<input id="file" type="file" accept="audio/*,.wav,.m4a,.mp3,.aiff,.flac"></label>
+      <button id="demo">載入示範錄音</button>
+      <button id="savewav" disabled>下載這段錄音（WAV）</button>
+    </div>
+    <div id="drop" class="drop">也可以把錄音檔拖到這裡（WAV、M4A、MP3 等瀏覽器能解碼的格式）</div>
+    <div id="status" class="status"></div>
+    <details>
+      <summary>怎麼錄比較準</summary>
+      <ul>
+        <li>安靜的房間，麥克風（或手機）靠近輻條 10–30 公分。</li>
+        <li>用指甲或撥片撥輻條中段，一根撥一下，等聲音停了（約一秒）再撥下一根。一段錄音可以連撥很多根。</li>
+        <li>撥的時候輪子不要轉，手不要碰到其他輻條。</li>
+        <li>錄音時已關閉瀏覽器的降噪、回音消除和自動增益，以免改變聲音。</li>
+      </ul>
+    </details>
+  </section>
+
+  <section>
+    <h2>2. 輻條</h2>
+    <div class="grid">
+      <label>振動長度（mm）<input id="len" type="number" step="0.5" min="1" placeholder="例如 290"></label>
+      <label>直徑（mm）<input id="dia" type="number" step="0.01" min="0.1" value="2.0"></label>
+      <label>材質
+        <select id="mat">
+          <option value="7930">不鏽鋼（7930 kg/m³）</option>
+          <option value="7850">碳鋼（7850 kg/m³）</option>
+          <option value="4430">鈦合金 Ti-6Al-4V（4430 kg/m³）</option>
+          <option value="custom">自訂線密度…</option>
+        </select>
+      </label>
+      <label id="mulabel" class="hidden">線密度（g/m）<input id="mu" type="number" step="0.01" min="0.01"></label>
+    </div>
+    <details>
+      <summary>進階設定</summary>
+      <div class="grid" style="margin-top:10px">
+        <label>最多找幾個泛音<input id="maxp" type="number" min="3" max="40" step="1" value="16"></label>
+        <label>跳過起音（ms）<input id="skip" type="number" min="0" max="200" step="1" value="20"></label>
+        <label>每擊最多分析（ms）<input id="maxms" type="number" min="100" max="5000" step="50" value="1000"></label>
+      </div>
+      <p class="muted" style="font-size:13px;margin:8px 0 0">改這三項會重新分析；改長度、直徑、材質只會重算張力。</p>
+    </details>
+    <div class="note">
+      張力用兩種端點模型各算一次：「鉸接」端點可自由轉動，「固定」端點被夾住。真實輻條介於兩者之間，振動長度怎麼量也會影響結果，
+      所以絕對數字請先用張力計校正一次。「推得 E」是從測到的剛性反推的楊氏模數，接近材料實際值（鋼約 190–200 GPa）的那個模型比較可信。
+    </div>
+  </section>
+
+  <section id="results" class="hidden">
+    <h2>3. 結果</h2>
+    <canvas id="wave" height="110" aria-label="錄音波形與偵測到的撥弦位置"></canvas>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th><th>時間 s</th><th>張力・鉸接</th><th>張力・固定</th>
+            <th>第一泛音 Hz</th><th>擬合 f0 Hz</th><th>剛性 B</th><th>擬合誤差 ¢</th><th>只看第一泛音</th><th>推得 E 鉸接／固定</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="csv">匯出結果 CSV</button>
+      <button id="csvp">匯出泛音明細 CSV</button>
+      <span class="muted" style="font-size:13px">點表格的一列，下面顯示那一擊的頻譜。</span>
+    </div>
+  </section>
+
+  <section id="detail" class="hidden">
+    <h2 id="dtitle">第 1 擊</h2>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--trace)"></span>頻譜</span>
+      <span><span class="sw" style="background:var(--mark)"></span>找到的泛音（數字是第幾個）</span>
+      <span><span class="sw" style="background:var(--fit)"></span>擬合的剛性弦位置</span>
+    </div>
+    <div class="two">
+      <canvas id="spec" height="300" aria-label="選取撥弦的頻譜與泛音"></canvas>
+      <canvas id="cents" height="300" aria-label="各泛音比整數倍高出的 cents"></canvas>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>泛音 n</th><th>頻率 Hz</th><th>強度 dB</th><th>比 n×第一泛音 ¢</th><th>離擬合 ¢</th></tr></thead>
+        <tbody id="ptbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    <p>方法：偵測每一次撥弦，用 YIN 找出音高，在補零的 Hann 頻譜裡逐一找出泛音，
+      以最小平方擬合剛性弦公式 f<sub>n</sub> = n·f<sub>0</sub>·√(1 + B·n²)，再由 T = 4·L²·f<sub>0</sub>²·μ 求張力
+      （固定端點另乘回 1 + 2√B/π + 4B/π² 的修正，Fletcher 1964）。</p>
+    <p>原始碼（MIT 或 Apache-2.0）：<a id="srclink" style="color:var(--accent)">echlub-public</a> 的
+      <code>crates/echlub-analysis</code>。目前只在合成訊號上驗證過，尚未與實際張力計比對。</p>
+  </footer>
+</main>
+<!-- Bump ?v= on every release so a cached page never mixes old and new files. -->
+<script src="main.js?v=1"></script>
+</body>
+</html>

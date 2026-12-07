@@ -8,6 +8,8 @@ members = [
     "crates/echlub-dsp",
     "crates/echlub-paged-audio",
     "crates/echlub-tempo-map",
+    "crates/echlub-analysis",
+    "crates/echlub-analysis-web",
 ]
 
 [workspace.package]
@@ -16,6 +18,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
 echlub-rt-testkit = { path = "crates/echlub-rt-testkit" }
 echlub-rt-thread = { path = "crates/echlub-rt-thread" }
 echlub-audiofile = { path = "crates/echlub-audiofile" }
@@ -23,3 +26,5 @@ echlub-node = { path = "crates/echlub-node" }
 echlub-dsp = { path = "crates/echlub-dsp" }
 echlub-paged-audio = { path = "crates/echlub-paged-audio" }
 echlub-tempo-map = { path = "crates/echlub-tempo-map" }
+echlub-analysis = { path = "crates/echlub-analysis" }
+echlub-analysis-web = { path = "crates/echlub-analysis-web" }
