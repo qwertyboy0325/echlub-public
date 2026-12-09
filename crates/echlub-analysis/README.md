@@ -10,6 +10,8 @@ threads; builds for `wasm32-unknown-unknown`.
 | `peaks` | The tones that stand out of a spectrum, placed between bins; sidelobes and skirt ripples of louder peaks left out. |
 | `bands` | Octave and fractional-octave band levels on the IEC 61260 base-10 centres (brick-wall bins, not a meter's filters). |
 | `stft` | Spectrograms. |
+| `loudness` | ITU-R BS.1770-4 / EBU R128 on a buffer: K-weighting designed for the actual sample rate, momentary (400 ms) and short-term (3 s) series and maxima, integrated loudness with the -70 LUFS and -10 LU gates, loudness range (Tech 3342), sample peak and 4x true peak. Mono or stereo, any rate. |
+| `stereo` | Phase correlation, mid/side levels, width (S/M in dB), left/right balance and goniometer points, for a whole buffer or as a windowed series. |
 | `modal` | A ringing sound as a sum of decaying sines: each mode's frequency, decay rate (T60, Q), amplitude and phase, by a matrix pencil fit in a narrow band around each peak, with a spread from fits on three parts of the mode's life. Separates modes closer than the FFT resolves. |
 | `pitch` | Monophonic pitch tracking (YIN, de Cheveigné & Kawahara 2002) with an octave check and level gating. |
 | `hits` | Hits in a recording: sudden level rises over the noise floor, each with low/high band energy shares, spectral centroid, zero-crossing rate, decay time and number of bursts. |
@@ -49,6 +51,16 @@ length vibrates, is for a calibration against a tension meter to settle.
   decaying modes in noise (frequency within 0.01 Hz, decay rate and
   amplitude within 2 %, two modes 4 Hz apart in half a second separated).
   They have not yet been compared with another tool on real recordings.
+- `loudness` is tested on the EBU Tech 3341 / 3342 cases that can be
+  generated in code (-23 dBFS stereo sine = -23.0 LUFS at 44.1, 48 and
+  96 kHz, gating, maxima independent of where a tone starts, stepped
+  signals of 5, 10, 15 and 20 LU range), on the 48 kHz K-weighting table
+  of the Recommendation, and against a plain step-by-step implementation
+  of the same equations on noise (agreement to 1e-9 LU). The EBU's own
+  test files were not used; the weighting at other sample rates is a
+  design from the analogue prototype (997 Hz gain within 0.03 dB of the
+  48 kHz value), not a published table. `stereo` is tested on constructed
+  signals.
 - `pitch` and `hits` were tuned on voices and on synthesised mouth and
   hand sounds; for other sources their thresholds are starting points.
 - `partials` and `string` are tested on synthetic stiff-wire plucks only

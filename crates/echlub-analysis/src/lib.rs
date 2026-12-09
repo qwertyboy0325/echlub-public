@@ -9,6 +9,10 @@
 //! - [`bands`]: octave and fractional-octave band levels (IEC 61260
 //!   centres).
 //! - [`stft`]: short-time spectra (spectrograms).
+//! - [`loudness`]: ITU-R BS.1770-4 / EBU R128 loudness (momentary,
+//!   short-term, integrated, loudness range), sample peak and true peak.
+//! - [`stereo`]: phase correlation, mid/side levels and width, balance
+//!   and goniometer points, overall and over time.
 //! - [`modal`]: a ringing sound as decaying sines, each mode's frequency,
 //!   decay rate (T60, Q), amplitude and phase, beyond the FFT's
 //!   resolution (matrix pencil).
@@ -43,6 +47,7 @@ pub mod bands;
 pub mod filter;
 pub mod hits;
 mod linalg;
+pub mod loudness;
 pub mod modal;
 pub mod onset;
 pub mod partials;
@@ -51,6 +56,7 @@ pub mod pitch;
 pub mod pluck;
 pub mod spectrum;
 pub mod stats;
+pub mod stereo;
 pub mod stft;
 pub mod string;
 pub mod testsignal;

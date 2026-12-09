@@ -1,6 +1,6 @@
 [package]
 name = "echlub-analysis-cli"
-description = "echlub-analyze: echlub-analysis on audio files from the command line (spectrum, peaks, bands, spectrogram, pitch, hits, modes, plucked-string tension), CSV or JSON out"
+description = "echlub-analyze: echlub-analysis on audio files from the command line (spectrum, peaks, bands, spectrogram, loudness, stereo image, pitch, hits, modes, plucked-string tension), CSV or JSON out"
 version.workspace = true
 edition.workspace = true
 license = "MIT OR Apache-2.0"

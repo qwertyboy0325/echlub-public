@@ -28,6 +28,12 @@ impl Biquad {
         }
     }
 
+    /// A filter from its coefficients, `y[n] = b0 x[n] + b1 x[n-1] +
+    /// b2 x[n-2] - a1 y[n-1] - a2 y[n-2]` (`a0` already divided out).
+    pub fn from_coefficients(b: [f64; 3], a: [f64; 2]) -> Self {
+        Self { b, a, z: [0.0; 2] }
+    }
+
     pub fn lowpass(sr: f64, hz: f64, q: f64) -> Self {
         Self::design(sr, hz, q, 0)
     }

@@ -1,6 +1,6 @@
 [package]
 name = "echlub-analysis"
-description = "Analysis of recorded sound: YIN pitch tracking, hit and onset detection with per-hit features, partial frequencies and inharmonicity, string tension"
+description = "Analysis of recorded sound: spectra, loudness (BS.1770 / R128), stereo image, YIN pitch tracking, hit and onset detection, partial frequencies and inharmonicity, string tension"
 version.workspace = true
 edition.workspace = true
 license = "MIT OR Apache-2.0"

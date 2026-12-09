@@ -11,12 +11,14 @@
 use std::collections::HashMap;
 use std::process::ExitCode;
 
+use echlub_analysis::loudness;
 use echlub_analysis::modal;
 use echlub_analysis::partials;
 use echlub_analysis::peaks;
 use echlub_analysis::pitch::{self, YinConfig};
 use echlub_analysis::pluck;
 use echlub_analysis::spectrum::{self, amp_db, Spectrum};
+use echlub_analysis::stereo;
 use echlub_analysis::stft;
 use echlub_analysis::string::{self, Ends};
 use echlub_analysis::window::Window;
@@ -33,13 +35,18 @@ commands:
   spectrogram  frames x frequency, long format      --frame --hop --max-hz --points (one file)
   pitch        YIN pitch track                      --min-hz --max-hz --hop-ms --gate-db
   hits         hits (sudden rises) and their features
+  loudness     BS.1770 / R128: integrated, range, maxima, peaks
+                                                    --view summary|series --hop S --mono dual|single
+  stereo       correlation, mid/side, width, balance (two channels)
+                                                    --span S [--hop S] (over time) | --points N (goniometer)
   modes        decaying modes: frequency, decay, T60, Q, amplitude, phase
                (matrix pencil)                      --count --min-hz --max-hz --order --min-prominence --range
   pluck        plucked-string tension, hit by hit   --length M (--diameter M [--density KG/M3] | --mu KG/M)
                                                     --partials --max-seconds --skip-ms
 
 options for every command:
-  --channel mix|left|right   which channel (default mix: the mean of both)
+  --channel mix|left|right   which channel (default mix: the mean of both;
+                             loudness measures the file as it is unless given, stereo takes none)
   --start S --duration S     analyse only this stretch, seconds
   --window hann|hamming|blackman-harris|flat-top|rect   (spectrum, peaks, bands; default hann)
   --pad N                    zero padding factor (default 4)
@@ -215,37 +222,68 @@ struct Audio {
     x: Vec<f32>,
 }
 
-fn load(path: &str, a: &Args) -> Result<Audio, String> {
+/// The file's samples interleaved, its channel count and its rate.
+fn decode_file(path: &str) -> Result<(Vec<f32>, usize, u32), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let (d, rate) = echlub_audiofile::wav::decode(&bytes)
         .map_err(|e| format!("{e:?}"))
         .or_else(|_| echlub_audiofile::aiff::decode(&bytes).map_err(|e| format!("{e:?}")))
         .or_else(|_| echlub_audiofile::caf::decode(&bytes).map_err(|e| format!("{e:?}")))
         .map_err(|_| format!("{path}: not a WAV, AIFF or CAF file this reader takes"))?;
-    let ch = d.channels.max(1) as usize;
-    let pick = a.opts.get("channel").map_or("mix", String::as_str);
-    let mono: Vec<f32> = match (pick, ch) {
-        ("mix", _) => d
-            .samples
-            .chunks_exact(ch)
-            .map(|f| f.iter().sum::<f32>() / ch as f32)
-            .collect(),
-        ("left", _) => d.samples.chunks_exact(ch).map(|f| f[0]).collect(),
-        ("right", 1) => return Err(format!("{path}: mono file has no right channel")),
-        ("right", _) => d.samples.chunks_exact(ch).map(|f| f[1]).collect(),
-        (other, _) => return Err(format!("--channel: {other} is not mix, left or right")),
-    };
+    Ok((d.samples, d.channels.max(1) as usize, rate))
+}
+
+/// The `--start` and `--duration` stretch of a signal of `len` frames.
+fn stretch(a: &Args, len: usize, rate: u32) -> Result<std::ops::Range<usize>, String> {
     let start = (a.f("start", 0.0)?.max(0.0) * rate as f64) as usize;
     let end = match a.opt_f("duration")? {
         Some(s) => start + (s.max(0.0) * rate as f64) as usize,
-        None => mono.len(),
+        None => len,
     };
-    let x = mono[start.min(mono.len())..end.min(mono.len())].to_vec();
+    Ok(start.min(len)..end.min(len))
+}
+
+fn load(path: &str, a: &Args) -> Result<Audio, String> {
+    let (samples, ch, rate) = decode_file(path)?;
+    let pick = a.opts.get("channel").map_or("mix", String::as_str);
+    let mono: Vec<f32> = match (pick, ch) {
+        ("mix", _) => samples
+            .chunks_exact(ch)
+            .map(|f| f.iter().sum::<f32>() / ch as f32)
+            .collect(),
+        ("left", _) => samples.chunks_exact(ch).map(|f| f[0]).collect(),
+        ("right", 1) => return Err(format!("{path}: mono file has no right channel")),
+        ("right", _) => samples.chunks_exact(ch).map(|f| f[1]).collect(),
+        (other, _) => return Err(format!("--channel: {other} is not mix, left or right")),
+    };
+    let x = mono[stretch(a, mono.len(), rate)?].to_vec();
     Ok(Audio {
         name: path.to_string(),
         rate,
-        channels: d.channels,
+        channels: ch as u16,
         x,
+    })
+}
+
+/// A file's channels as they are, one slice each (`--start` and
+/// `--duration` applied).
+struct Planar {
+    name: String,
+    rate: u32,
+    channels: Vec<Vec<f32>>,
+}
+
+fn load_planar(path: &str, a: &Args) -> Result<Planar, String> {
+    let (samples, ch, rate) = decode_file(path)?;
+    let frames = samples.len() / ch;
+    let range = stretch(a, frames, rate)?;
+    let channels = (0..ch)
+        .map(|c| range.clone().map(|n| samples[n * ch + c]).collect())
+        .collect();
+    Ok(Planar {
+        name: path.to_string(),
+        rate,
+        channels,
     })
 }
 
@@ -260,11 +298,15 @@ fn run(a: &Args) -> Result<Table, String> {
             Ok(())
         }
     };
-    let audio: Vec<Audio> = a
-        .files
-        .iter()
-        .map(|f| load(f, a))
-        .collect::<Result<_, _>>()?;
+    // The two commands that need the channels apart load them themselves.
+    let audio: Vec<Audio> = if matches!(a.command.as_str(), "loudness" | "stereo") {
+        Vec::new()
+    } else {
+        a.files
+            .iter()
+            .map(|f| load(f, a))
+            .collect::<Result<_, _>>()?
+    };
     let file = |au: &Audio| V::T(au.name.clone());
     match a.command.as_str() {
         "info" => {
@@ -615,6 +657,173 @@ fn run(a: &Args) -> Result<Table, String> {
             }
             Ok(t)
         }
+        "loudness" => {
+            a.only(&["view", "hop", "mono"])?;
+            let settings = loudness::Settings {
+                hop_s: a.f("hop", 0.1)?,
+                mono: match a.opts.get("mono").map(String::as_str) {
+                    None | Some("dual") => loudness::Mono::Dual,
+                    Some("single") => loudness::Mono::Single,
+                    Some(other) => return Err(format!("--mono: {other} is not dual or single")),
+                },
+            };
+            let series = match a.opts.get("view").map(String::as_str) {
+                None | Some("summary") => false,
+                Some("series") => true,
+                Some(other) => return Err(format!("--view: {other} is not summary or series")),
+            };
+            let mut t = if series {
+                Table::new(&["file", "series", "time_s", "lufs"])
+            } else {
+                Table::new(&[
+                    "file",
+                    "seconds",
+                    "channels",
+                    "integrated_lufs",
+                    "lra_lu",
+                    "lra_low_lufs",
+                    "lra_high_lufs",
+                    "momentary_max_lufs",
+                    "short_term_max_lufs",
+                    "sample_peak_dbfs",
+                    "true_peak_dbtp",
+                ])
+            };
+            for f in &a.files {
+                let (name, rate, channels) = if a.opts.contains_key("channel") {
+                    let au = load(f, a)?;
+                    (au.name, au.rate, vec![au.x])
+                } else {
+                    let p = load_planar(f, a)?;
+                    if p.channels.len() > 2 {
+                        return Err(format!(
+                            "{f}: {} channels; loudness takes one or two (pick one with --channel)",
+                            p.channels.len()
+                        ));
+                    }
+                    (p.name, p.rate, p.channels)
+                };
+                let planes: Vec<&[f32]> = channels.iter().map(Vec::as_slice).collect();
+                let r = loudness::measure(&planes, rate, &settings)
+                    .ok_or(format!("{name}: nothing to measure"))?;
+                if series {
+                    for (label, s) in [("momentary", &r.momentary), ("short_term", &r.short_term)] {
+                        for (i, &v) in s.values.iter().enumerate() {
+                            t.rows.push(vec![
+                                V::T(name.clone()),
+                                V::T(label.into()),
+                                V::N(s.time_s(i)),
+                                V::N(v),
+                            ]);
+                        }
+                    }
+                } else {
+                    let (lra, lo, hi) = r.range.map_or((f64::NAN, f64::NAN, f64::NAN), |g| {
+                        (g.lra_lu, g.low_lufs, g.high_lufs)
+                    });
+                    t.rows.push(vec![
+                        V::T(name),
+                        V::N(channels[0].len() as f64 / rate as f64),
+                        V::N(r.channels as f64),
+                        V::N(r.integrated_lufs),
+                        V::N(lra),
+                        V::N(lo),
+                        V::N(hi),
+                        V::N(r.momentary_max_lufs),
+                        V::N(r.short_term_max_lufs),
+                        V::N(r.sample_peak_dbfs),
+                        V::N(r.true_peak_dbtp),
+                    ]);
+                }
+            }
+            Ok(t)
+        }
+        "stereo" => {
+            a.only(&["span", "hop", "points"])?;
+            if a.opts.contains_key("channel") {
+                return Err("stereo needs both channels: --channel does not apply".into());
+            }
+            let (span, points) = (a.opt_f("span")?, a.opt_f("points")?);
+            if span.is_some() && points.is_some() {
+                return Err(
+                    "stereo: give --span (over time) or --points (goniometer), not both".into(),
+                );
+            }
+            if points.is_some() {
+                one_file("the goniometer")?;
+            }
+            const STATS: [&str; 8] = [
+                "correlation",
+                "left_db",
+                "right_db",
+                "mid_db",
+                "side_db",
+                "width_db",
+                "balance",
+                "balance_db",
+            ];
+            let cells = |s: &stereo::Stats| -> Vec<V> {
+                vec![
+                    V::N(s.correlation.unwrap_or(f64::NAN)),
+                    V::N(s.left_db),
+                    V::N(s.right_db),
+                    V::N(s.mid_db),
+                    V::N(s.side_db),
+                    V::N(s.width_db),
+                    V::N(s.balance),
+                    V::N(s.balance_db),
+                ]
+            };
+            let mut t = if points.is_some() {
+                Table::new(&["file", "time_s", "x", "y"])
+            } else if span.is_some() {
+                let mut c = vec!["file", "time_s"];
+                c.extend(STATS);
+                Table::new(&c)
+            } else {
+                let mut c = vec!["file", "seconds"];
+                c.extend(STATS);
+                Table::new(&c)
+            };
+            for f in &a.files {
+                let p = load_planar(f, a)?;
+                let [l, r] = p.channels.as_slice() else {
+                    return Err(format!(
+                        "{f}: {} channel(s); stereo needs two",
+                        p.channels.len()
+                    ));
+                };
+                let name = || V::T(p.name.clone());
+                if let Some(max) = points {
+                    let step = if max >= 1.0 {
+                        l.len().div_ceil(max as usize)
+                    } else {
+                        1
+                    };
+                    for (i, pt) in stereo::goniometer(l, r, step).iter().enumerate() {
+                        t.rows.push(vec![
+                            name(),
+                            V::N((i * step) as f64 / p.rate as f64),
+                            V::N(pt.x as f64),
+                            V::N(pt.y as f64),
+                        ]);
+                    }
+                } else if let Some(span) = span {
+                    let hop = a.f("hop", span / 4.0)?;
+                    for fr in stereo::series(l, r, p.rate, span, hop) {
+                        let mut row = vec![name(), V::N(fr.time_s)];
+                        row.extend(cells(&fr.stats));
+                        t.rows.push(row);
+                    }
+                } else {
+                    let s = stereo::stats(l, r).ok_or(format!("{f}: nothing to measure"))?;
+                    let mut row = vec![name(), V::N(l.len() as f64 / p.rate as f64)];
+                    row.extend(cells(&s));
+                    t.rows.push(row);
+                }
+            }
+            Ok(t)
+        }
         other => Err(format!("unknown command {other}")),
     }
 }
@@ -676,5 +885,115 @@ mod tests {
         .unwrap();
         assert!(a.json && a.only(&["count"]).is_ok() && a.only(&[]).is_err());
         assert_eq!(a.f("count", 1.0).unwrap(), 5.0);
+    }
+
+    /// A temporary WAV that is removed again.
+    struct TempWav(std::path::PathBuf);
+
+    impl TempWav {
+        fn new(tag: &str, samples: &[f32], channels: u16, rate: u32) -> TempWav {
+            let path = std::env::temp_dir().join(format!(
+                "echlub-analyze-test-{}-{tag}.wav",
+                std::process::id()
+            ));
+            std::fs::write(
+                &path,
+                echlub_audiofile::wav::encode(samples, channels, rate, true),
+            )
+            .unwrap();
+            TempWav(path)
+        }
+
+        fn path(&self) -> String {
+            self.0.to_string_lossy().into_owned()
+        }
+    }
+
+    impl Drop for TempWav {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn table(argv: &[&str]) -> Result<Table, String> {
+        run(&Args::parse(argv.iter().map(|s| s.to_string()).collect()).unwrap())
+    }
+
+    fn cell(t: &Table, row: usize, column: &str) -> f64 {
+        let c = t.columns.iter().position(|&n| n == column).unwrap();
+        match t.rows[row][c] {
+            V::N(x) => x,
+            V::T(_) => panic!("{column} is text"),
+        }
+    }
+
+    fn stereo_sine(db: f64, secs: f64, rate: u32, right: f64) -> Vec<f32> {
+        let a = 10f64.powf(db / 20.0);
+        (0..(secs * rate as f64) as usize)
+            .flat_map(|i| {
+                let v =
+                    (a * (std::f64::consts::TAU * 1000.0 * i as f64 / rate as f64).sin()) as f32;
+                [v, v * right as f32]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn loudness_reads_a_stereo_file() {
+        let w = TempWav::new("loud", &stereo_sine(-23.0, 12.0, 48_000, 1.0), 2, 48_000);
+        let t = table(&["loudness", &w.path()]).unwrap();
+        assert!((cell(&t, 0, "integrated_lufs") + 23.0).abs() < 0.1);
+        assert!((cell(&t, 0, "true_peak_dbtp") + 23.0).abs() < 0.1);
+        assert_eq!(cell(&t, 0, "channels"), 2.0);
+        assert!(cell(&t, 0, "lra_lu") < 0.01);
+        // One channel picked: dual mono by default, the literal sum with --mono single.
+        let one = table(&["loudness", &w.path(), "--channel", "left"]).unwrap();
+        assert!((cell(&one, 0, "integrated_lufs") + 23.0).abs() < 0.1);
+        let single = table(&[
+            "loudness",
+            &w.path(),
+            "--channel",
+            "left",
+            "--mono",
+            "single",
+        ])
+        .unwrap();
+        assert!((cell(&single, 0, "integrated_lufs") + 26.01).abs() < 0.1);
+        // The series is in long format.
+        let s = table(&["loudness", &w.path(), "--view", "series", "--hop", "1"]).unwrap();
+        assert_eq!(s.columns, ["file", "series", "time_s", "lufs"]);
+        assert_eq!(s.rows.len(), 12 + 10);
+        assert!(table(&["loudness", &w.path(), "--view", "x"]).is_err());
+        assert!(table(&["loudness", &w.path(), "--bogus", "1"]).is_err());
+    }
+
+    #[test]
+    fn stereo_reads_correlation_and_balance() {
+        let mono = TempWav::new("mono2", &stereo_sine(-12.0, 2.0, 48_000, 1.0), 2, 48_000);
+        let t = table(&["stereo", &mono.path()]).unwrap();
+        assert!((cell(&t, 0, "correlation") - 1.0).abs() < 1e-9);
+        assert!(cell(&t, 0, "balance").abs() < 1e-9);
+        let inverted = TempWav::new("inv", &stereo_sine(-12.0, 2.0, 48_000, -1.0), 2, 48_000);
+        let t = table(&["stereo", &inverted.path()]).unwrap();
+        assert!((cell(&t, 0, "correlation") + 1.0).abs() < 1e-9);
+        let left = TempWav::new("left", &stereo_sine(-12.0, 2.0, 48_000, 0.0), 2, 48_000);
+        let t = table(&["stereo", &left.path()]).unwrap();
+        assert_eq!(cell(&t, 0, "balance"), -1.0);
+        // Over time and as goniometer points.
+        let t = table(&["stereo", &mono.path(), "--span", "0.5", "--hop", "0.5"]).unwrap();
+        assert_eq!(t.rows.len(), 4);
+        let g = table(&["stereo", &mono.path(), "--points", "100"]).unwrap();
+        assert!(g.rows.len() <= 100 && g.rows.len() > 50);
+        assert_eq!(cell(&g, 3, "x"), 0.0);
+        assert!(table(&["stereo", &mono.path(), "--span", "1", "--points", "5"]).is_err());
+        assert!(table(&["stereo", &mono.path(), "--channel", "left"]).is_err());
+    }
+
+    #[test]
+    fn stereo_refuses_a_mono_file_and_loudness_takes_it() {
+        let w = TempWav::new("m1", &[0.1; 48_000 * 5], 1, 48_000);
+        assert!(table(&["stereo", &w.path()]).is_err());
+        let t = table(&["loudness", &w.path()]).unwrap();
+        assert_eq!(cell(&t, 0, "channels"), 1.0);
     }
 }
