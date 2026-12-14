@@ -1,15 +1,18 @@
 # EchLub: real-time audio building blocks
 
-Seven small Rust crates from the engine of a native digital audio workstation, a runnable
-browser example, and notes on things that audio code often gets wrong. Plus the architecture and
-evidence documents that explain how the crates are tested.
+Ten Rust crates: seven from the engine of a native digital audio workstation, and an analysis
+library for recorded sound with its command-line tool and a WebAssembly build. Plus two runnable
+browser examples, notes on things that audio code often gets wrong, and the architecture and
+evidence documents that explain how the engine crates are tested.
 
-繁體中文簡介：這是 EchLub 音訊引擎的一個公開子集，包含七個 Rust crate：
+繁體中文簡介：這是 EchLub 音訊引擎的一個公開子集，共十個 Rust crate。七個來自引擎：
 即時音訊的測試工具（計數式配置器與 click 指標）、macOS 即時執行緒、音訊檔案
 （含自行實作的 FLAC 編碼器與當機後可修復的 WAV 錄音寫入器）、節點介面、跨平台
 結果一致的 DSP 基礎函式（含四種 pan law）、分頁音訊（即時執行緒讀取、載入執行緒寫入，
-不使用鎖），以及 tempo map（tick 與取樣點互換）。另有一個不需要 SharedArrayBuffer 的
-AudioWorklet 範例，和兩篇說明文件。文件與程式碼以英文為主。
+不使用鎖），以及 tempo map（tick 與取樣點互換）。另外三個是錄音分析：分析函式庫
+（頻譜、響度與立體聲、模態分析、音高、敲擊偵測、弦的張力）、它的命令列工具，
+以及給網頁用的 WebAssembly 版本。另有兩個瀏覽器範例（不需要 SharedArrayBuffer 的
+AudioWorklet，以及撥弦張力網頁）和說明文件。文件與程式碼以英文為主。
 
 ## Start here: the problem you have
 
@@ -18,18 +21,18 @@ AudioWorklet 範例，和兩篇說明文件。文件與程式碼以英文為主�
 | A real-time audio function must never allocate, and you want a test that proves it | [`echlub-rt-testkit`](crates/echlub-rt-testkit) |
 | The audio thread reads a buffer that another thread loads and frees, with no locks | [`echlub-paged-audio`](crates/echlub-paged-audio) |
 | Converting between ticks and sample frames across tempo changes; bars, beats, quantize | [`echlub-tempo-map`](crates/echlub-tempo-map) |
-| [`echlub-analysis`](crates/echlub-analysis) | Analysis of recorded sound: windows, spectra, peaks, octave bands, spectrograms; modal analysis (each decaying mode's frequency, decay rate, amplitude and phase, by matrix pencil); YIN pitch tracking, hit and onset detection with per-hit features; the partials of a ringing tone with a stiff-string fit (`f0` and inharmonicity `B`) and string tension for pinned or clamped ends. [`echlub-analysis-cli`](crates/echlub-analysis-cli) (`echlub-analyze`) runs all of it on audio files, CSV or JSON out. | The stiffness fit is a straight line in `n^2` (`(f_n/n)^2 = f0^2 + f0^2 B n^2`), each partial predicted from those already found, so strongly sharp upper partials are still found. On synthetic stiff-wire plucks the tension comes back within 0.2 %; real strings have not been measured yet. |
 | Your mix is 3 dB louder or quieter in another program (pan law) | [`docs/guides/pan-laws.md`](docs/guides/pan-laws.md), `PanLaw` in [`echlub-dsp`](crates/echlub-dsp) |
 | Browser audio glitches when the page is busy, and you cannot use SharedArrayBuffer | [`examples/audioworklet-worker-pull`](examples/audioworklet-worker-pull), [`docs/guides/audioworklet-from-a-worker.md`](docs/guides/audioworklet-from-a-worker.md) |
 | Writing WAV or FLAC with no dependencies, or recovering a recording after a crash | [`echlub-audiofile`](crates/echlub-audiofile) |
 | The same project renders differently on two machines | [`docs/architecture/daw-cross-platform-identity.md`](docs/architecture/daw-cross-platform-identity.md), `math` in [`echlub-dsp`](crates/echlub-dsp) |
 | Letting a UI watch an effect's signal without any way to change the sound | `tap` in [`echlub-node`](crates/echlub-node) |
 | Real-time threads and workgroups on macOS | [`echlub-rt-thread`](crates/echlub-rt-thread) |
-| Measuring a recording: spectrum, peaks, octave bands, the modes of something struck or plucked (frequency, damping), pitch, hits, a string's tension | [`echlub-analysis`](crates/echlub-analysis), command line [`echlub-analysis-cli`](crates/echlub-analysis-cli) |
+| Measuring a recording: spectrum, peaks, octave bands, loudness (LUFS, true peak), stereo width and correlation, the modes of something struck or plucked (frequency, damping), pitch, hits, a string's tension | [`echlub-analysis`](crates/echlub-analysis), command line [`echlub-analysis-cli`](crates/echlub-analysis-cli), browser [`examples/pluck-tension`](examples/pluck-tension) |
 | How the engine's claims are tested, and what is not measured | [`docs/architecture/daw-evidence.md`](docs/architecture/daw-evidence.md) |
 | How the crates fit together | [`docs/architecture/daw-module-map.md`](docs/architecture/daw-module-map.md) |
 
-Every crate's README opens with one example that is compiled and run by `cargo test`.
+The READMEs of the seven engine crates each open with one example that is compiled and run by
+`cargo test`.
 
 ## What is in here
 
@@ -42,8 +45,11 @@ Every crate's README opens with one example that is compiled and run by `cargo t
 | [`echlub-dsp`](crates/echlub-dsp) | Decibels, four pan laws (`PanLaw`), a glide that settles exactly, cubic resampling, a radix-2 FFT, and `math`: the transcendental functions every other crate calls. | `math` wraps the pure-Rust `libm` crate so that the same input gives the same bits on x86-64 Linux and on Apple silicon, in release and debug builds, instead of whatever the platform's C library returns. The reasoning and the measurements are in [`docs/architecture/daw-cross-platform-identity.md`](docs/architecture/daw-cross-platform-identity.md). |
 | [`echlub-paged-audio`](crates/echlub-paged-audio) | Audio held in pages for a real-time reader: a page table, the list that frees evicted pages, a planner for which pages to load around the playhead, and the byte sources a loader reads from. | The audio thread reads a page with one atomic load and never waits; the only hard question, when an evicted page may be freed, is answered by a counter the render thread bumps once per call (a page is freed two bumps after eviction). Tested by every interleaving of three render calls and a loader's script on the real types, with a control that must catch a premature free, and by two threads that hold pages across a yield while a loader churns them. |
 | [`echlub-tempo-map`](crates/echlub-tempo-map) | A tempo and metre map: ticks to frames and back, bars and beats, launch quantization. | Each tempo step is an anchor held as a fractional frame, so no running sum of rounded frames can drift; both directions round-trip on every whole frame, and blocks can be split on exactly the frame where the tempo changes. |
+| [`echlub-analysis`](crates/echlub-analysis) | Analysis of recorded sound on plain sample buffers: windows, spectra, peaks, octave bands, spectrograms; BS.1770-4 / EBU R128 loudness with true peak; stereo correlation, mid/side and width; modal analysis; YIN pitch; hit and onset detection; the partials of a ringing tone and a plucked string's tension. | Modal analysis fits each decaying mode (frequency, decay rate, amplitude, phase) by matrix pencil in a narrow band around its peak, so it separates modes closer than the FFT resolves, and reports a spread from fits on three parts of the mode's life. The stiff-string fit is a straight line in `n^2` (`(f_n/n)^2 = f0^2 + f0^2 B n^2`), each partial predicted from those already found, so strongly sharp upper partials are still found. On synthetic stiff-wire plucks the tension comes back within 0.2 %; real strings have not been measured yet. |
+| [`echlub-analysis-cli`](crates/echlub-analysis-cli) | `echlub-analyze`: every analysis on WAV, AIFF or CAF files, one CSV or JSON table out. | Several files give one table with a `file` column, so a batch is one command and opens straight in a spreadsheet. |
+| [`echlub-analysis-web`](crates/echlub-analysis-web) | The plucked-string analysis as a WebAssembly module for plain JavaScript, used by [`examples/pluck-tension`](examples/pluck-tension). | A C API over the module's memory, without bindgen. |
 
-Every crate has its own README with what it holds, what it may depend on and how to check it.
+Every crate has its own README with what it holds and how to check it.
 
 ## Documents
 
@@ -98,9 +104,9 @@ Platform notes:
 - `echlub-rt-thread` only does something on macOS (macOS 12 or later for work intervals). On
   every other platform it compiles to stubs: its functions report "not available" and the tests
   assert exactly that. The macOS paths are therefore only exercised by running the tests on a Mac.
-- `echlub-audiofile`, `echlub-node`, `echlub-dsp`, `echlub-paged-audio`, `echlub-tempo-map`, `echlub-analysis` and
-  `echlub-rt-testkit` use no platform-specific code and are intended to build for
-  `wasm32-unknown-unknown`.
+- `echlub-audiofile`, `echlub-node`, `echlub-dsp`, `echlub-paged-audio`, `echlub-tempo-map`,
+  `echlub-analysis` and `echlub-rt-testkit` use no platform-specific code and are intended to
+  build for `wasm32-unknown-unknown`. `echlub-analysis-web` is built only for that target.
 - Development and the figures in the documents come from Apple silicon Macs and one x86-64 Linux
   machine. Windows has not been tried.
 - `.github/workflows/ci.yml` builds and tests on Linux.
